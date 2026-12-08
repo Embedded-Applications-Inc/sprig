@@ -46,16 +46,37 @@ class RepoActions {
 
   Future<void> checkoutRef(GitRef r) async {
     if (r.kind == RefKind.remoteBranch) {
-      await c.runOp(
-        'Checking out ${r.name}',
-        () => c.repo.checkoutRemote(r.name),
-        success: 'Switched to ${r.name.substring(r.name.indexOf('/') + 1)}',
-      );
+      await _checkoutRemote(r);
     } else if (r.kind == RefKind.localBranch) {
       await c.runOp('Checking out ${r.name}', () => c.repo.checkout(r.name), success: 'Switched to ${r.name}');
     } else {
       await c.runOp('Checking out ${r.name}', () => c.repo.checkout(r.name));
     }
+  }
+
+  /// Checks out a remote branch as its local branch, bringing an existing local
+  /// branch up to the remote, and asking first if that would drop local commits.
+  Future<void> _checkoutRemote(GitRef r) async {
+    final local = GitRepository.localNameFor(r.name);
+    final wasCurrent = c.state.currentBranch == local;
+    final cmp = await c.repo.compareWithRemote(r.name);
+    var reset = false;
+    if (cmp != null && cmp.ahead > 0 && cmp.behind > 0) {
+      if (!context.mounted) return;
+      final choice = await askDivergedCheckout(context, local, r.name, ahead: cmp.ahead, behind: cmp.behind);
+      if (choice == null) return;
+      reset = choice;
+    }
+    late RemoteCheckout done;
+    if (!await c.runOp('Checking out ${r.name}', () async => done = await c.repo.checkoutRemote(r.name, resetLocal: reset))) return;
+    final ahead = cmp == null || cmp.ahead == 0 ? '' : ' (${cmp.ahead} commit${cmp.ahead == 1 ? '' : 's'} ahead of ${r.name})';
+    c.onMessage?.call(switch (done) {
+      RemoteCheckout.created => 'Created $local tracking ${r.name}',
+      RemoteCheckout.fastForwarded => '${wasCurrent ? 'Fast-forwarded' : 'Switched to and fast-forwarded'} $local to ${r.name}',
+      RemoteCheckout.reset => 'Reset $local to ${r.name}',
+      RemoteCheckout.switched =>
+        wasCurrent ? '$local is already checked out${ahead.isEmpty ? ' and up to date with ${r.name}' : ahead}' : 'Switched to $local$ahead',
+    });
   }
 
   Future<void> createBranch(String at, String label) async {

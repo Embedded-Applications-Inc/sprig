@@ -24,6 +24,21 @@ class GitException implements Exception {
 const _fs = '\x1f';
 const _rs = '\x1e';
 
+/// What [GitRepository.checkoutRemote] did with the local branch.
+enum RemoteCheckout {
+  /// No local branch existed; a tracking branch was created.
+  created,
+
+  /// Switched to the local branch as it was (already up to date, or it has its own commits).
+  switched,
+
+  /// The local branch was behind and was moved forward to the remote.
+  fastForwarded,
+
+  /// The local branch was moved to the remote, dropping its own commits.
+  reset,
+}
+
 /// Thin wrapper over the `git` command line. All calls are async and safe to
 /// run from the UI isolate; git does the heavy lifting in its own process.
 class GitRepository {
@@ -663,15 +678,45 @@ class GitRepository {
 
   Future<void> checkout(String ref) => run(['checkout', ref]);
 
-  /// Checks out a remote branch by creating (or reusing) a local tracking branch.
-  Future<void> checkoutRemote(String remoteBranch) async {
-    final local = remoteBranch.substring(remoteBranch.indexOf('/') + 1);
+  /// The local branch name for a remote branch: `origin/feature/x` → `feature/x`.
+  static String localNameFor(String remoteBranch) => remoteBranch.substring(remoteBranch.indexOf('/') + 1);
+
+  /// Compares the local branch named after [remoteBranch] with it: commits only
+  /// the local branch has ([ahead]) and only the remote has ([behind]).
+  /// Returns null if there is no such local branch.
+  Future<({int ahead, int behind})?> compareWithRemote(String remoteBranch) async {
+    final local = localNameFor(remoteBranch);
     final exists = (await run(['rev-parse', '-q', '--verify', 'refs/heads/$local'], allowFail: true)).trim().isNotEmpty;
-    if (exists) {
-      await run(['checkout', local]);
-    } else {
+    if (!exists) return null;
+    final counts = (await run([
+      'rev-list',
+      '--left-right',
+      '--count',
+      'refs/heads/$local...refs/remotes/$remoteBranch',
+    ])).trim().split(RegExp(r'\s+'));
+    return (ahead: int.parse(counts[0]), behind: int.parse(counts[1]));
+  }
+
+  /// Checks out [remoteBranch] as the local branch of the same name.
+  ///
+  /// Creates a tracking branch if there is none. An existing local branch that
+  /// is only behind is fast-forwarded to the remote. One with commits of its own
+  /// stays where it is, unless [resetLocal] moves it to the remote, dropping them.
+  Future<RemoteCheckout> checkoutRemote(String remoteBranch, {bool resetLocal = false}) async {
+    final local = localNameFor(remoteBranch);
+    final cmp = await compareWithRemote(remoteBranch);
+    if (cmp == null) {
       await run(['checkout', '-b', local, '--track', remoteBranch]);
+      return RemoteCheckout.created;
     }
+    if (cmp.behind == 0 || (cmp.ahead > 0 && !resetLocal)) {
+      await run(['checkout', local]);
+      return RemoteCheckout.switched;
+    }
+    // -B moves the branch and switches to it in one step; like any checkout it
+    // refuses rather than overwrite uncommitted changes.
+    await run(['checkout', '-B', local, 'refs/remotes/$remoteBranch']);
+    return cmp.ahead == 0 ? RemoteCheckout.fastForwarded : RemoteCheckout.reset;
   }
 
   Future<void> createBranch(String name, String at, {bool checkout = false}) =>

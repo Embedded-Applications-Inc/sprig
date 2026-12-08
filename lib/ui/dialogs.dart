@@ -27,6 +27,38 @@ Future<bool> confirm(BuildContext context, String title, String message, {String
   return r ?? false;
 }
 
+/// Asks how to check out [remote] when the local branch [local] has diverged from it.
+///
+/// Returns true to reset [local] to [remote] (dropping its [ahead] commits),
+/// false to switch to [local] unchanged, or null on cancel.
+Future<bool?> askDivergedCheckout(BuildContext context, String local, String remote, {required int ahead, required int behind}) {
+  final scheme = Theme.of(context).colorScheme;
+  String commits(int n) => '$n commit${n == 1 ? '' : 's'}';
+  return showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('$local has diverged from $remote'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Text(
+          'The local branch $local has ${commits(ahead)} that $remote doesn\'t, and $remote has ${commits(behind)} that $local doesn\'t.\n\n'
+          'Switch to $local as it is, or reset it to $remote? Resetting drops the local ${commits(ahead)} '
+          '(you can get them back from the reflog).',
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Switch to $local')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError),
+          onPressed: () => Navigator.pop(c, true),
+          child: Text('Reset to $remote'),
+        ),
+      ],
+    ),
+  );
+}
+
 /// Simple one- or two-field input dialog. Returns null on cancel.
 Future<(String, String, bool)?> askText(
   BuildContext context, {
