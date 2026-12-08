@@ -241,7 +241,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     );
     if (r == null || !mounted) return;
     final url = r.$1;
-    final parent = r.$2.isEmpty ? (Platform.environment['HOME'] ?? Directory.current.path) : r.$2;
+    final parent = r.$2.isEmpty ? (Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? Directory.current.path) : r.$2;
     var name = p.basename(url.replaceAll(RegExp(r'/+$'), ''));
     if (name.endsWith('.git')) name = name.substring(0, name.length - 4);
     final dest = p.join(parent, name);

@@ -43,6 +43,29 @@ flutter build linux --release   # binary in build/linux/x64/release/bundle/sprig
 ./build/linux/x64/release/bundle/sprig /path/to/repo   # open a repository directly
 ```
 
+## Releases
+
+Releases are built on the platform they target (Flutter can't cross-compile).
+
+**Linux x64:**
+
+```bash
+./scripts/package_linux.sh          # -> dist/sprig-<version>-linux-x64.tar.gz
+tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.sh
+```
+
+`install.sh` installs for the current user without root: the app goes in `~/.local/opt/sprig`, a `sprig` launcher in `~/.local/bin`, and a menu entry with an icon. `uninstall.sh` removes them.
+
+**Windows x64:** on a Windows PC with Flutter, Visual Studio 2022 ("Desktop development with C++") and Git for Windows, run this from the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\package_windows.ps1   # -> dist\sprig-<version>-windows-x64.zip
+```
+
+Unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
+
+The version comes from `version:` in `pubspec.yaml`.
+
 ## Design
 
 Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses your own config, hooks, credential helpers and SSH agent. `GIT_TERMINAL_PROMPT=0` makes sure a remote that needs a password fails with a clear error instead of hanging.

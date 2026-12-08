@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Builds a release of Sprig for Linux x64 and packages it as
+# dist/sprig-<version>-linux-x64.tar.gz (with install.sh / uninstall.sh inside).
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+VERSION=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')
+NAME="sprig-${VERSION}-linux-x64"
+OUT="dist/${NAME}"
+
+flutter build linux --release --suppress-analytics
+
+rm -rf "$OUT" "dist/${NAME}.tar.gz"
+mkdir -p "$OUT"
+cp -r build/linux/x64/release/bundle "$OUT/sprig"
+cp assets/icon/sprig.png "$OUT/sprig.png"
+
+cat > "$OUT/install.sh" <<'EOS'
+#!/usr/bin/env bash
+# Installs Sprig for the current user (no root needed):
+#   ~/.local/opt/sprig            the app
+#   ~/.local/bin/sprig            launcher on your PATH
+#   ~/.local/share/applications   menu entry
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PREFIX="${HOME}/.local"
+APP_DIR="${PREFIX}/opt/sprig"
+ICON_DIR="${PREFIX}/share/icons/hicolor/512x512/apps"
+
+rm -rf "$APP_DIR"
+mkdir -p "$APP_DIR" "${PREFIX}/bin" "${PREFIX}/share/applications" "$ICON_DIR"
+cp -r "$HERE/sprig/." "$APP_DIR/"
+cp "$HERE/sprig.png" "$ICON_DIR/dev.sprig.sprig.png"
+ln -sf "$APP_DIR/sprig" "${PREFIX}/bin/sprig"
+
+cat > "${PREFIX}/share/applications/dev.sprig.sprig.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Sprig
+GenericName=Git client
+Comment=Browse git history and commit, branch, pull and push
+Exec=${APP_DIR}/sprig %f
+Icon=dev.sprig.sprig
+Terminal=false
+Categories=Development;RevisionControl;
+StartupWMClass=dev.sprig.sprig
+EOF
+
+command -v update-desktop-database >/dev/null && update-desktop-database "${PREFIX}/share/applications" || true
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "${PREFIX}/share/icons/hicolor" 2>/dev/null || true
+echo "Sprig installed. Launch it from your app menu, or run: sprig [path/to/repo]"
+EOS
+
+cat > "$OUT/uninstall.sh" <<'EOS'
+#!/usr/bin/env bash
+set -eu
+PREFIX="${HOME}/.local"
+rm -rf "${PREFIX}/opt/sprig"
+rm -f "${PREFIX}/bin/sprig" "${PREFIX}/share/applications/dev.sprig.sprig.desktop" \
+      "${PREFIX}/share/icons/hicolor/512x512/apps/dev.sprig.sprig.png"
+echo "Sprig removed. (Settings in ~/.local/share/dev.sprig.sprig were kept.)"
+EOS
+
+chmod +x "$OUT/install.sh" "$OUT/uninstall.sh"
+tar -C dist -czf "dist/${NAME}.tar.gz" "$NAME"
+echo "Built dist/${NAME}.tar.gz"

@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "dev.sprig" "\0"
-            VALUE "FileDescription", "sprig" "\0"
+            VALUE "CompanyName", "Embedded Inc" "\0"
+            VALUE "FileDescription", "Sprig git client" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "sprig" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 dev.sprig. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Embedded Inc. All rights reserved." "\0"
             VALUE "OriginalFilename", "sprig.exe" "\0"
-            VALUE "ProductName", "sprig" "\0"
+            VALUE "ProductName", "Sprig" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
