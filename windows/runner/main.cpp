@@ -2,6 +2,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <string>
+
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -27,7 +29,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1440, 900);
-  if (!window.Create(L"Sprig", origin, size)) {
+  // The version comes from pubspec.yaml via CMake (windows/runner/CMakeLists.txt).
+  const std::wstring title = L"Sprig " + std::to_wstring(FLUTTER_VERSION_MAJOR) + L"." +
+                             std::to_wstring(FLUTTER_VERSION_MINOR) + L"." +
+                             std::to_wstring(FLUTTER_VERSION_PATCH);
+  if (!window.Create(title, origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
