@@ -175,7 +175,7 @@ List<MenuAction> fileMenu(RepoActions a, RepoController c, FileChange f) {
       onTap: added || prevRev == null ? null : () => a.openRevision(prevRev, prevPath),
     ),
     if (!isWT) MenuAction('Save this version as…', icon: Icons.save_alt, onTap: deleted ? null : () => a.saveRevision(thisRev, f.path)),
-    if (isWT) MenuAction('Open containing folder', icon: Icons.folder_open, onTap: () => a.openContainingFolder(f.path)),
+    MenuAction('Open containing folder', icon: Icons.folder_open, onTap: () => a.openContainingFolder(f.path)),
     MenuAction(
       'Copy path',
       icon: Icons.content_copy,

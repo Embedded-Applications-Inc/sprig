@@ -237,7 +237,22 @@ class RepoActions {
 
   Future<void> openWorkingFile(String path) => launch(p.join(c.repo.path, path));
 
-  Future<void> openContainingFolder(String path) => launch(p.dirname(p.join(c.repo.path, path)));
+  /// Shows the working-tree folder holding [path] (repo-relative) in the file
+  /// manager, with the file selected on Windows and macOS. If the file is no
+  /// longer on disk, opens the nearest folder above it that still exists.
+  Future<void> openContainingFolder(String path) async {
+    // git reports the repo root with forward slashes; Explorer's /select needs native ones.
+    final full = p.normalize(p.join(c.repo.path, path));
+    if (File(full).existsSync() && (Platform.isWindows || Platform.isMacOS)) {
+      await Process.start(Platform.isWindows ? 'explorer' : 'open', [Platform.isWindows ? '/select,' : '-R', full], mode: ProcessStartMode.detached);
+      return;
+    }
+    var dir = p.dirname(full);
+    while (!Directory(dir).existsSync() && p.isWithin(c.repo.path, dir)) {
+      dir = p.dirname(dir);
+    }
+    await launch(dir);
+  }
 
   Future<void> blame(String? rev, String path) => BlameView.show(context, c, rev, path);
 
