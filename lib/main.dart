@@ -9,8 +9,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'git/repository.dart';
 import 'repo_controller.dart';
+import 'ui/actions.dart';
 import 'ui/dialogs.dart';
 import 'ui/first_commit_dialog.dart';
+import 'ui/menus.dart';
 import 'ui/repo_page.dart';
 import 'ui/settings_dialog.dart';
 import 'ui/theme.dart';
@@ -387,6 +389,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       child: GestureDetector(
         // Middle-click closes a tab, like in a browser.
         onTertiaryTapUp: i < 0 ? null : (_) => _close(i),
+        onSecondaryTapUp: i < 0
+            ? null
+            : (d) => showActionMenu(context, d.globalPosition, [
+                // git reports the root with forward slashes; normalize for Explorer.
+                MenuAction('Open repository folder', icon: Icons.folder_open, onTap: () => RepoActions.launch(p.normalize(_tabs[i].repo.path))),
+              ]),
         child: Material(
           color: active ? scheme.surface : Colors.transparent,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
