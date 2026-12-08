@@ -38,7 +38,10 @@ class SearchIntent extends Intent {
 /// The main log view for one repository.
 class RepoPage extends StatefulWidget {
   final RepoController c;
-  const RepoPage({super.key, required this.c});
+
+  /// Rows each sidebar section shows before scrolling; 0 shows every row.
+  final int sidebarMaxRows;
+  const RepoPage({super.key, required this.c, required this.sidebarMaxRows});
 
   @override
   State<RepoPage> createState() => _RepoPageState();
@@ -95,7 +98,7 @@ class _RepoPageState extends State<RepoPage> {
                       initial: 0.17,
                       minFirst: 160,
                       minSecond: 500,
-                      first: Sidebar(c: c),
+                      first: Sidebar(c: c, maxRows: widget.sidebarMaxRows),
                       second: SplitPane(
                         axis: Axis.vertical,
                         initial: 0.52,

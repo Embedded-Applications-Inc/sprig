@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -11,6 +12,7 @@ import 'repo_controller.dart';
 import 'ui/dialogs.dart';
 import 'ui/first_commit_dialog.dart';
 import 'ui/repo_page.dart';
+import 'ui/settings_dialog.dart';
 import 'ui/theme.dart';
 
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -73,6 +75,8 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final _tabs = <RepoController>[];
   int _active = -1; // -1 = start page
+  bool _dragging = false; // a file drag is over the window
+  late int _sidebarMaxRows = widget.prefs.getInt('sidebarMaxRows') ?? defaultSidebarMaxRows;
 
   List<String> get _recent => widget.prefs.getStringList('recent') ?? [];
 
@@ -174,6 +178,21 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _persist();
   }
 
+  /// Opens a tab for each dropped folder; a dropped file opens the repo it lives in.
+  Future<void> _openDropped(DropDoneDetails d) async {
+    setState(() => _dragging = false);
+    for (final f in d.files) {
+      await _open(FileSystemEntity.isDirectorySync(f.path) ? f.path : p.dirname(f.path));
+    }
+  }
+
+  Future<void> _editSettings() async {
+    final rows = await showSettingsDialog(context, sidebarMaxRows: _sidebarMaxRows);
+    if (rows == null) return;
+    setState(() => _sidebarMaxRows = rows);
+    widget.prefs.setInt('sidebarMaxRows', rows);
+  }
+
   Future<void> _pickFolder() async {
     final dir = await getDirectoryPath(confirmButtonText: 'Open repository');
     if (dir != null) await _open(dir);
@@ -253,78 +272,110 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: Column(
-        children: [
-          Container(
-            height: 40,
-            color: scheme.surfaceContainer,
-            child: Row(
-              children: [
-                const SizedBox(width: 10),
-                Icon(Icons.account_tree_rounded, size: 20, color: scheme.primary),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      _tab(-1, 'Start', Icons.home_outlined),
-                      for (var i = 0; i < _tabs.length; i++) _tab(i, _tabs[i].repo.name, Icons.folder_outlined),
-                      PopupMenuButton<int>(
-                        tooltip: 'Open, create or clone a repository',
-                        icon: const Icon(Icons.add, size: 18),
-                        onSelected: (v) => [_pickFolder, _create, _clone][v](),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(
-                            value: 0,
-                            child: ListTile(dense: true, leading: Icon(Icons.folder_open), title: Text('Open repository…')),
-                          ),
-                          PopupMenuItem(
-                            value: 1,
-                            child: ListTile(dense: true, leading: Icon(Icons.create_new_folder_outlined), title: Text('Create repository…')),
-                          ),
-                          PopupMenuItem(
-                            value: 2,
-                            child: ListTile(dense: true, leading: Icon(Icons.cloud_download_outlined), title: Text('Clone repository…')),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Theme: ${widget.themeMode.name}',
-                  icon: Icon(switch (widget.themeMode) {
-                    ThemeMode.system => Icons.brightness_auto,
-                    ThemeMode.dark => Icons.dark_mode,
-                    ThemeMode.light => Icons.light_mode,
-                  }, size: 18),
-                  onPressed: widget.onCycleTheme,
-                ),
-                const SizedBox(width: 6),
-              ],
-            ),
-          ),
-          const Divider(),
-          Expanded(
-            child: _active < 0
-                ? _StartPage(
-                    recent: _recent,
-                    onOpen: _open,
-                    onPick: _pickFolder,
-                    onClone: _clone,
-                    onCreate: _create,
-                    onForget: (r) {
-                      widget.prefs.setStringList('recent', _recent.where((x) => x != r).toList());
-                      setState(() {});
-                    },
-                  )
-                : IndexedStack(
-                    index: _active,
-                    children: [for (final t in _tabs) RepoPage(key: ObjectKey(t), c: t)],
-                  ),
-          ),
-        ],
+      body: DropTarget(
+        onDragEntered: (_) => setState(() => _dragging = true),
+        onDragExited: (_) => setState(() => _dragging = false),
+        onDragDone: _openDropped,
+        child: Stack(
+          children: [
+            _body(scheme),
+            if (_dragging) Positioned.fill(child: IgnorePointer(child: _dropHint(scheme))),
+          ],
+        ),
       ),
+    );
+  }
+
+  /// Shown over the window while a folder is dragged onto it.
+  Widget _dropHint(ColorScheme scheme) {
+    return Container(
+      margin: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.35),
+        border: Border.all(color: scheme.primary, width: 2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        'Drop a folder to open its repository',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: scheme.onPrimaryContainer),
+      ),
+    );
+  }
+
+  Widget _body(ColorScheme scheme) {
+    return Column(
+      children: [
+        Container(
+          height: 40,
+          color: scheme.surfaceContainer,
+          child: Row(
+            children: [
+              const SizedBox(width: 10),
+              Icon(Icons.account_tree_rounded, size: 20, color: scheme.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    _tab(-1, 'Start', Icons.home_outlined),
+                    for (var i = 0; i < _tabs.length; i++) _tab(i, _tabs[i].repo.name, Icons.folder_outlined),
+                    PopupMenuButton<int>(
+                      tooltip: 'Open, create or clone a repository',
+                      icon: const Icon(Icons.add, size: 18),
+                      onSelected: (v) => [_pickFolder, _create, _clone][v](),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 0,
+                          child: ListTile(dense: true, leading: Icon(Icons.folder_open), title: Text('Open repository…')),
+                        ),
+                        PopupMenuItem(
+                          value: 1,
+                          child: ListTile(dense: true, leading: Icon(Icons.create_new_folder_outlined), title: Text('Create repository…')),
+                        ),
+                        PopupMenuItem(
+                          value: 2,
+                          child: ListTile(dense: true, leading: Icon(Icons.cloud_download_outlined), title: Text('Clone repository…')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Theme: ${widget.themeMode.name}',
+                icon: Icon(switch (widget.themeMode) {
+                  ThemeMode.system => Icons.brightness_auto,
+                  ThemeMode.dark => Icons.dark_mode,
+                  ThemeMode.light => Icons.light_mode,
+                }, size: 18),
+                onPressed: widget.onCycleTheme,
+              ),
+              IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined, size: 18), onPressed: _editSettings),
+              const SizedBox(width: 6),
+            ],
+          ),
+        ),
+        const Divider(),
+        Expanded(
+          child: _active < 0
+              ? _StartPage(
+                  recent: _recent,
+                  onOpen: _open,
+                  onPick: _pickFolder,
+                  onClone: _clone,
+                  onCreate: _create,
+                  onForget: (r) {
+                    widget.prefs.setStringList('recent', _recent.where((x) => x != r).toList());
+                    setState(() {});
+                  },
+                )
+              : IndexedStack(
+                  index: _active,
+                  children: [for (final t in _tabs) RepoPage(key: ObjectKey(t), c: t, sidebarMaxRows: _sidebarMaxRows)],
+                ),
+        ),
+      ],
     );
   }
 
@@ -414,7 +465,7 @@ class _StartPage extends StatelessWidget {
             const SizedBox(height: 28),
             Row(
               children: [
-                Expanded(child: _bigButton(context, Icons.folder_open, 'Open', 'A folder in a git work tree', onPick)),
+                Expanded(child: _bigButton(context, Icons.folder_open, 'Open', 'A folder in a git work tree, or drop one here', onPick)),
                 const SizedBox(width: 12),
                 Expanded(child: _bigButton(context, Icons.create_new_folder_outlined, 'Create', 'Start a new repository in a folder', onCreate)),
                 const SizedBox(width: 12),

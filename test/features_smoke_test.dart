@@ -60,7 +60,7 @@ void main() {
       () => tester.pumpWidget(
         MaterialApp(
           theme: buildTheme(Brightness.dark),
-          home: Scaffold(body: RepoPage(c: c)),
+          home: Scaffold(body: RepoPage(c: c, sidebarMaxRows: 15)),
         ),
       ),
     );

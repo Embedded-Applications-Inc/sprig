@@ -7,19 +7,42 @@ import 'menus.dart';
 
 class Sidebar extends StatefulWidget {
   final RepoController c;
-  const Sidebar({super.key, required this.c});
+
+  /// Rows a section shows before it scrolls on its own; 0 shows every row.
+  final int maxRows;
+  const Sidebar({super.key, required this.c, required this.maxRows});
 
   @override
   State<Sidebar> createState() => _SidebarState();
 }
 
 class _SidebarState extends State<Sidebar> {
+  static const _rowHeight = 28.0;
+
   String _q = '';
+
+  /// Collapsed sections by title, and collapsed remotes as `remote:<name>`.
   final _collapsed = <String>{'Tags'};
+
+  /// Sections the user expanded past the row limit with "Show all".
+  final _showAll = <String>{};
+  final _scrollers = <String, ScrollController>{};
 
   RepoController get c => widget.c;
 
   bool _match(String s) => _q.isEmpty || s.toLowerCase().contains(_q);
+
+  bool _isCollapsed(String key) => _collapsed.contains(key) && _q.isEmpty;
+
+  void _toggle(Set<String> set, String key) => setState(() => set.contains(key) ? set.remove(key) : set.add(key));
+
+  @override
+  void dispose() {
+    for (final s in _scrollers.values) {
+      s.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,20 +63,9 @@ class _SidebarState extends State<Sidebar> {
       _section('Branches', Icons.call_split, locals.length, [for (final r in locals) _refTile(context, actions, r, r.name, indent: 0)]),
       _section('Remotes', Icons.cloud_outlined, remotes.length, [
         for (final e in byRemote.entries) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(26, 6, 8, 2),
-            child: Row(
-              children: [
-                Icon(Icons.dns_outlined, size: 14, color: scheme.outline),
-                const SizedBox(width: 6),
-                Text(
-                  e.key,
-                  style: TextStyle(fontSize: 12.5, color: scheme.outline, fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-          ),
-          for (final r in e.value) _refTile(context, actions, r, r.name.substring(e.key.length + 1), indent: 1),
+          _remoteHeader(e.key, e.value.length),
+          if (!_isCollapsed('remote:${e.key}'))
+            for (final r in e.value) _refTile(context, actions, r, r.name.substring(e.key.length + 1), indent: 1),
         ],
       ]),
       _section('Tags', Icons.sell_outlined, tags.length, [for (final r in tags) _refTile(context, actions, r, r.name, indent: 0)]),
@@ -101,12 +113,12 @@ class _SidebarState extends State<Sidebar> {
 
   Widget _section(String title, IconData icon, int count, List<Widget> items) {
     final scheme = Theme.of(context).colorScheme;
-    final collapsed = _collapsed.contains(title) && _q.isEmpty;
+    final collapsed = _isCollapsed(title);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          onTap: () => setState(() => _collapsed.contains(title) ? _collapsed.remove(title) : _collapsed.add(title)),
+          onTap: () => _toggle(_collapsed, title),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 10, 12, 4),
             child: Row(
@@ -123,8 +135,77 @@ class _SidebarState extends State<Sidebar> {
             ),
           ),
         ),
-        if (!collapsed) ...items,
+        if (!collapsed) _capped(title, items),
       ],
+    );
+  }
+
+  /// Lays out a section's rows, scrolling them in a box of [Sidebar.maxRows]
+  /// rows when there are more, so one long section can't fill the panel.
+  Widget _capped(String title, List<Widget> items) {
+    final cap = widget.maxRows;
+    if (cap <= 0 || items.length <= cap) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: items);
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final showAll = _showAll.contains(title);
+    final scroller = _scrollers.putIfAbsent(title, ScrollController.new);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showAll)
+          ...items
+        else
+          SizedBox(
+            height: cap * _rowHeight,
+            child: Scrollbar(
+              controller: scroller,
+              thumbVisibility: true,
+              child: ListView(controller: scroller, children: items),
+            ),
+          ),
+        InkWell(
+          onTap: () => _toggle(_showAll, title),
+          child: SizedBox(
+            height: 24,
+            child: Row(
+              children: [
+                const SizedBox(width: 28),
+                Icon(showAll ? Icons.expand_less : Icons.more_horiz, size: 15, color: scheme.outline),
+                const SizedBox(width: 8),
+                Text(showAll ? 'Show fewer' : 'Show all ${items.length}', style: TextStyle(fontSize: 12, color: scheme.outline)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Header for one remote inside the Remotes section; click to collapse its branches.
+  Widget _remoteHeader(String remote, int count) {
+    final scheme = Theme.of(context).colorScheme;
+    final key = 'remote:$remote';
+    final style = TextStyle(fontSize: 12.5, color: scheme.outline, fontWeight: FontWeight.w600);
+    return InkWell(
+      onTap: () => _toggle(_collapsed, key),
+      child: SizedBox(
+        height: _rowHeight,
+        child: Row(
+          children: [
+            const SizedBox(width: 22),
+            Icon(_isCollapsed(key) ? Icons.chevron_right : Icons.expand_more, size: 16, color: scheme.outline),
+            const SizedBox(width: 2),
+            Icon(Icons.dns_outlined, size: 14, color: scheme.outline),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(remote, overflow: TextOverflow.ellipsis, style: style),
+            ),
+            Text('$count', style: TextStyle(fontSize: 11.5, color: scheme.outline)),
+            const SizedBox(width: 12),
+          ],
+        ),
+      ),
     );
   }
 
@@ -190,7 +271,7 @@ class _Tile extends StatelessWidget {
           onDoubleTap: onDoubleTap,
           onSecondaryTapUp: (d) => onMenu(d.globalPosition),
           child: SizedBox(
-            height: 28,
+            height: _SidebarState._rowHeight,
             child: Row(
               children: [
                 SizedBox(width: 28.0 + indent * 14),

@@ -10,7 +10,7 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 - **Uncommitted changes row** at the top of the graph, as in TortoiseGit, with an inline **Commit…** button.
 - **Three-pane layout** with draggable splitters: commit list on top, commit details and changed files bottom-left, diff bottom-right.
 - **Diff viewer**: unified or side-by-side, with word-level highlighting of changed parts, line numbers, and a "whole file" toggle. Large diffs are virtualised.
-- **Sidebar** listing branches, remotes (grouped), tags and stashes, with a filter. Click a ref to jump to its commit, double-click to check it out, right-click for more actions.
+- **Sidebar** listing branches, remotes (grouped), tags and stashes, with a filter. Click a ref to jump to its commit, double-click to check it out, right-click for more actions. Click a remote's name to collapse its branches. A section longer than the row limit (15 by default; change it with the gear button in the tab bar, 0 = no limit) scrolls in its own box, with **Show all** to expand it.
 - **Context menus** on commits: checkout, create branch or tag, merge, rebase, cherry-pick, revert, reset (soft/mixed/hard), copy hash or message.
 - **Daily actions**: commit (pick files, amend, Commit & Push), fetch, pull, push (publishes new branches with `-u`, force-with-lease), stash push/pop/apply/drop, discard changes, and abort a merge, rebase, cherry-pick or revert.
 - **Branch view menu** (toolbar, like TortoiseGit's log view options): current branch / all branches / chosen branches, include remotes or tags, first parent only, hide merges, compressed graph, label toggles. Saved per repo. Right-click a branch → "Show only this branch in log".
@@ -21,6 +21,7 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 - **Conflict resolution**: conflicted files get *Merge tool*, *Use mine*, *Use theirs*, *Edit file* and *Mark resolved* buttons. The merge tool is your `merge.tool`, or the first of Meld, KDiff3 or TortoiseGitMerge that's installed. **Continue** finishes a rebase, cherry-pick or revert, and **Abort** cancels it.
 - **Reflog** (toolbar button) lists where HEAD or a branch has been. Right-click an entry to create a branch there, check it out or reset to it, so you can get commits back after a bad reset or rebase.
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone.
+- **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - Light, dark and system themes.
 
