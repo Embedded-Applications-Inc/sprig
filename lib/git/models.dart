@@ -1,0 +1,151 @@
+/// Plain data types shared by the git layer and the UI.
+library;
+
+enum RefKind { head, localBranch, remoteBranch, tag, stash }
+
+class GitRef {
+  final String name; // short name, e.g. "main", "origin/main", "v1.0"
+  final String fullName; // e.g. "refs/heads/main"
+  final RefKind kind;
+  final String target; // commit hash the ref points to (peeled for tags)
+  final bool isCurrent; // HEAD points at this local branch
+  final String? upstream; // e.g. "origin/main" for local branches
+  final int ahead;
+  final int behind;
+
+  const GitRef({
+    required this.name,
+    required this.fullName,
+    required this.kind,
+    required this.target,
+    this.isCurrent = false,
+    this.upstream,
+    this.ahead = 0,
+    this.behind = 0,
+  });
+}
+
+class Commit {
+  final String hash;
+  final List<String> parents;
+  final String authorName;
+  final String authorEmail;
+  final DateTime authorDate;
+  final String committerName;
+  final DateTime commitDate;
+  final String subject;
+  final String body;
+
+  const Commit({
+    required this.hash,
+    required this.parents,
+    required this.authorName,
+    required this.authorEmail,
+    required this.authorDate,
+    required this.committerName,
+    required this.commitDate,
+    required this.subject,
+    required this.body,
+  });
+
+  Commit withParents(List<String> p) => Commit(
+    hash: hash,
+    parents: p,
+    authorName: authorName,
+    authorEmail: authorEmail,
+    authorDate: authorDate,
+    committerName: committerName,
+    commitDate: commitDate,
+    subject: subject,
+    body: body,
+  );
+
+  String get shortHash => hash.length > 8 ? hash.substring(0, 8) : hash;
+  bool get isMerge => parents.length > 1;
+  String get fullMessage => body.isEmpty ? subject : '$subject\n\n$body';
+}
+
+/// Status letter as reported by git diff --name-status / status --porcelain.
+enum ChangeKind { added, modified, deleted, renamed, copied, typeChanged, untracked, conflicted, unknown }
+
+ChangeKind changeKindFromLetter(String l) {
+  switch (l.isEmpty ? '' : l[0]) {
+    case 'A':
+      return ChangeKind.added;
+    case 'M':
+      return ChangeKind.modified;
+    case 'D':
+      return ChangeKind.deleted;
+    case 'R':
+      return ChangeKind.renamed;
+    case 'C':
+      return ChangeKind.copied;
+    case 'T':
+      return ChangeKind.typeChanged;
+    case '?':
+      return ChangeKind.untracked;
+    case 'U':
+      return ChangeKind.conflicted;
+    default:
+      return ChangeKind.unknown;
+  }
+}
+
+class FileChange {
+  final String path;
+  final String? oldPath; // set for renames/copies
+  final ChangeKind kind;
+  final int? added; // null for binary
+  final int? deleted;
+  final bool staged; // working tree only
+  final bool unstaged; // working tree only
+
+  const FileChange({required this.path, required this.kind, this.oldPath, this.added, this.deleted, this.staged = false, this.unstaged = false});
+
+  FileChange withStats(int? a, int? d) =>
+      FileChange(path: path, oldPath: oldPath, kind: kind, added: a, deleted: d, staged: staged, unstaged: unstaged);
+
+  String get fileName {
+    final i = path.lastIndexOf('/');
+    return i < 0 ? path : path.substring(i + 1);
+  }
+
+  String get directory {
+    final i = path.lastIndexOf('/');
+    return i < 0 ? '' : path.substring(0, i);
+  }
+}
+
+enum DiffLineKind { context, added, removed, hunkHeader, meta }
+
+class DiffLine {
+  final DiffLineKind kind;
+  final String text;
+  final int? oldNo;
+  final int? newNo;
+  const DiffLine(this.kind, this.text, {this.oldNo, this.newNo});
+}
+
+class FileDiff {
+  final List<DiffLine> lines;
+  final bool isBinary;
+  final int added;
+  final int removed;
+  const FileDiff(this.lines, {this.isBinary = false, this.added = 0, this.removed = 0});
+  static const empty = FileDiff([]);
+}
+
+class StashEntry {
+  final int index;
+  final String hash;
+  final String message;
+  const StashEntry(this.index, this.hash, this.message);
+  String get ref => 'stash@{$index}';
+}
+
+class RepoState {
+  final String? currentBranch; // null when detached
+  final String headHash;
+  final String? operation; // "MERGING", "REBASING", ... or null
+  const RepoState({this.currentBranch, required this.headHash, this.operation});
+}

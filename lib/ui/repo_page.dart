@@ -1,0 +1,275 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../repo_controller.dart';
+import 'actions.dart';
+import 'commit_list.dart';
+import 'details_panel.dart';
+import 'sidebar.dart';
+import 'split.dart';
+import 'view_menu.dart';
+
+class FetchIntent extends Intent {
+  const FetchIntent();
+}
+
+class PullIntent extends Intent {
+  const PullIntent();
+}
+
+class PushIntent extends Intent {
+  const PushIntent();
+}
+
+class CommitIntent extends Intent {
+  const CommitIntent();
+}
+
+class RefreshIntent extends Intent {
+  const RefreshIntent();
+}
+
+class SearchIntent extends Intent {
+  const SearchIntent();
+}
+
+/// The main log view for one repository.
+class RepoPage extends StatefulWidget {
+  final RepoController c;
+  const RepoPage({super.key, required this.c});
+
+  @override
+  State<RepoPage> createState() => _RepoPageState();
+}
+
+class _RepoPageState extends State<RepoPage> {
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+
+  RepoController get c => widget.c;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final actions = RepoActions(context, c);
+        return Shortcuts(
+          shortcuts: const {
+            SingleActivator(LogicalKeyboardKey.f5): RefreshIntent(),
+            SingleActivator(LogicalKeyboardKey.keyR, control: true): RefreshIntent(),
+            SingleActivator(LogicalKeyboardKey.keyF, control: true): SearchIntent(),
+            SingleActivator(LogicalKeyboardKey.keyK, control: true): CommitIntent(),
+            SingleActivator(LogicalKeyboardKey.keyK, control: true, shift: true): PushIntent(),
+            SingleActivator(LogicalKeyboardKey.keyT, control: true): PullIntent(),
+            SingleActivator(LogicalKeyboardKey.keyT, control: true, shift: true): FetchIntent(),
+          },
+          child: Actions(
+            actions: {
+              RefreshIntent: CallbackAction<RefreshIntent>(onInvoke: (_) => c.refresh()),
+              SearchIntent: CallbackAction<SearchIntent>(onInvoke: (_) => _searchFocus.requestFocus()),
+              CommitIntent: CallbackAction<CommitIntent>(onInvoke: (_) => actions.commit()),
+              PushIntent: CallbackAction<PushIntent>(onInvoke: (_) => actions.push()),
+              PullIntent: CallbackAction<PullIntent>(onInvoke: (_) => actions.pull()),
+              FetchIntent: CallbackAction<FetchIntent>(onInvoke: (_) => actions.fetch()),
+            },
+            child: FocusScope(
+              autofocus: true,
+              child: Column(
+                children: [
+                  _toolbar(context, actions),
+                  const Divider(),
+                  if (c.state.operation != null) _operationBanner(context, actions),
+                  Expanded(
+                    child: SplitPane(
+                      axis: Axis.horizontal,
+                      initial: 0.17,
+                      minFirst: 160,
+                      minSecond: 500,
+                      first: Sidebar(c: c),
+                      second: SplitPane(
+                        axis: Axis.vertical,
+                        initial: 0.52,
+                        minFirst: 120,
+                        minSecond: 160,
+                        first: CommitList(c: c),
+                        second: SplitPane(
+                          axis: Axis.horizontal,
+                          initial: 0.36,
+                          minFirst: 260,
+                          minSecond: 300,
+                          first: DetailsPanel(c: c),
+                          second: DiffPane(c: c),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Divider(),
+                  _statusBar(context),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _toolbar(BuildContext context, RepoActions actions) {
+    final scheme = Theme.of(context).colorScheme;
+    final b = c.currentBranchRef;
+    final busy = c.busy != null;
+    // Drop button labels on narrow windows so the toolbar never overflows.
+    final winW = MediaQuery.sizeOf(context).width;
+    final compact = winW < 1150;
+    Widget tool(IconData icon, String label, String tip, VoidCallback? onTap, {int? badge}) => Tooltip(
+      message: tip,
+      child: TextButton(
+        onPressed: busy ? null : onTap,
+        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Badge(isLabelVisible: badge != null && badge > 0, label: Text('${badge ?? 0}'), child: Icon(icon, size: 19)),
+            if (!compact) ...[const SizedBox(width: 6), Text(label)],
+          ],
+        ),
+      ),
+    );
+
+    return Container(
+      height: 50,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          // Current branch chip
+          Tooltip(
+            message: b?.upstream == null ? 'No upstream' : 'Tracking ${b!.upstream}',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(color: scheme.primaryContainer.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(8)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(c.state.currentBranch == null ? Icons.my_location : Icons.call_split, size: 16, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Text(
+                    c.state.currentBranch ?? 'detached @ ${c.state.headHash.isEmpty ? '—' : c.state.headHash.substring(0, 7)}',
+                    style: TextStyle(fontWeight: FontWeight.w600, color: scheme.onPrimaryContainer),
+                  ),
+                  if (b != null && (b.ahead > 0 || b.behind > 0)) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      [if (b.ahead > 0) '↑${b.ahead}', if (b.behind > 0) '↓${b.behind}'].join(' '),
+                      style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w700, fontSize: 12.5),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          const VerticalDivider(indent: 12, endIndent: 12),
+          tool(Icons.sync, 'Fetch', 'Fetch all remotes (Ctrl+Shift+T)', actions.fetch),
+          tool(Icons.download, 'Pull', 'Pull from upstream (Ctrl+T)', actions.pull, badge: b?.behind),
+          tool(Icons.upload, 'Push', 'Push current branch (Ctrl+Shift+K)', actions.push, badge: b?.ahead),
+          const VerticalDivider(indent: 12, endIndent: 12),
+          tool(Icons.check_circle_outline, 'Commit', 'Commit changes (Ctrl+K)', actions.commit, badge: c.workingChanges.length),
+          tool(Icons.inventory_2_outlined, 'Stash', 'Stash local changes', actions.stash),
+          tool(Icons.call_split, 'Branch', 'Create a branch at HEAD', () => actions.createBranch('HEAD', c.state.currentBranch ?? 'HEAD')),
+          const Spacer(),
+          SizedBox(
+            width: winW < 1450 ? 210 : 280,
+            child: TextField(
+              controller: _search,
+              focusNode: _searchFocus,
+              onChanged: c.setFilter,
+              style: const TextStyle(fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'Search message, author, hash, ref  (Ctrl+F)',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                prefixIconConstraints: const BoxConstraints(minWidth: 34),
+                suffixIcon: c.filter.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close, size: 16),
+                        onPressed: () {
+                          _search.clear();
+                          c.setFilter('');
+                        },
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          BranchViewButton(c: c),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Refresh (F5)',
+            onPressed: c.loading ? null : () => c.refresh(),
+            icon: c.loading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _operationBanner(BuildContext context, RepoActions actions) {
+    final scheme = Theme.of(context).colorScheme;
+    final conflicts = c.workingChanges.where((f) => f.kind.name == 'conflicted').length;
+    return Container(
+      color: scheme.tertiaryContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: scheme.onTertiaryContainer),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '${c.state.operation} in progress${conflicts > 0 ? ' — $conflicts conflicted file${conflicts == 1 ? '' : 's'}. Resolve them in your editor, then commit.' : ' — commit to continue.'}',
+              style: TextStyle(color: scheme.onTertiaryContainer),
+            ),
+          ),
+          TextButton(onPressed: actions.commit, child: const Text('Commit…')),
+          TextButton(
+            onPressed: actions.abortOperation,
+            child: Text('Abort', style: TextStyle(color: scheme.error)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = TextStyle(fontSize: 12, color: scheme.outline);
+    final shown = c.filter.isEmpty ? c.commits.length : c.visible.length;
+    return SizedBox(
+      height: 26,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            if (c.busy != null) ...[
+              const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+              const SizedBox(width: 8),
+              Text('${c.busy}…', style: style),
+            ] else
+              Text(c.repo.path, style: style),
+            const Spacer(),
+            Text('$shown commits${c.hasMore ? '+' : ''}', style: style),
+            const SizedBox(width: 16),
+            Text('${c.refs.where((r) => r.kind.name == 'localBranch').length} branches', style: style),
+          ],
+        ),
+      ),
+    );
+  }
+}

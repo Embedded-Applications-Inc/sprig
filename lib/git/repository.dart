@@ -1,0 +1,638 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import 'models.dart';
+
+class GitException implements Exception {
+  final List<String> args;
+  final int exitCode;
+  final String stderr;
+  GitException(this.args, this.exitCode, this.stderr);
+
+  String get message {
+    final s = stderr.trim();
+    return s.isEmpty ? 'git ${args.join(' ')} failed (exit $exitCode)' : s;
+  }
+
+  @override
+  String toString() => message;
+}
+
+const _fs = '\x1f';
+const _rs = '\x1e';
+
+/// Thin wrapper over the `git` command line. All calls are async and safe to
+/// run from the UI isolate; git does the heavy lifting in its own process.
+class GitRepository {
+  final String path;
+  GitRepository(this.path);
+
+  static const _env = {
+    'GIT_TERMINAL_PROMPT': '0', // never hang waiting for a password on stdin
+    'GIT_OPTIONAL_LOCKS': '0', // read-only commands shouldn't fight the user's shell
+  };
+
+  static const _baseArgs = ['-c', 'core.quotepath=off', '-c', 'color.ui=false'];
+
+  String get name => p.basename(path);
+
+  Future<String> run(List<String> args, {bool allowFail = false, String? stdin, Set<int> okCodes = const {0}}) async {
+    final ProcessResult r;
+    if (stdin == null) {
+      r = await Process.run(
+        'git',
+        [..._baseArgs, ...args],
+        workingDirectory: path,
+        environment: _env,
+        stdoutEncoding: const Utf8Codec(allowMalformed: true),
+        stderrEncoding: const Utf8Codec(allowMalformed: true),
+      );
+    } else {
+      final proc = await Process.start('git', [..._baseArgs, ...args], workingDirectory: path, environment: _env);
+      proc.stdin.add(utf8.encode(stdin));
+      await proc.stdin.close();
+      final out = proc.stdout.transform(const Utf8Decoder(allowMalformed: true)).join();
+      final err = proc.stderr.transform(const Utf8Decoder(allowMalformed: true)).join();
+      r = ProcessResult(proc.pid, await proc.exitCode, await out, await err);
+    }
+    if (!okCodes.contains(r.exitCode) && !allowFail) {
+      throw GitException(args, r.exitCode, r.stderr as String);
+    }
+    return r.stdout as String;
+  }
+
+  /// Runs a long operation (fetch/pull/push...) and streams its output.
+  Future<int> stream(List<String> args, void Function(String line) onLine) async {
+    final proc = await Process.start('git', [..._baseArgs, ...args], workingDirectory: path, environment: _env);
+    void pump(Stream<List<int>> s) {
+      // git progress uses \r to redraw; treat it as a line break.
+      s.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen((l) {
+        for (final part in l.split('\r')) {
+          if (part.trim().isNotEmpty) onLine(part);
+        }
+      });
+    }
+
+    pump(proc.stdout);
+    pump(proc.stderr);
+    return proc.exitCode;
+  }
+
+  // ---------------------------------------------------------------- discovery
+
+  /// Returns the top-level directory of the work tree containing [dir], or null.
+  static Future<String?> findRoot(String dir) async {
+    try {
+      final r = await Process.run('git', ['rev-parse', '--show-toplevel'], workingDirectory: dir);
+      if (r.exitCode != 0) return null;
+      return (r.stdout as String).trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The branch name `git init` would use (from init.defaultBranch), or "main".
+  static Future<String> defaultBranchName() async {
+    try {
+      final r = await Process.run('git', ['config', '--get', 'init.defaultBranch']);
+      final v = (r.stdout as String).trim();
+      return v.isEmpty ? 'main' : v;
+    } catch (_) {
+      return 'main';
+    }
+  }
+
+  /// Creates a new repository in [dir] (created if missing) and returns it.
+  /// With [initialCommit], everything already in the folder is committed;
+  /// an empty folder gets a README.md so the first commit isn't empty.
+  static Future<GitRepository> init(String dir, {String branch = 'main', bool initialCommit = false}) async {
+    await Directory(dir).create(recursive: true);
+    final r = await Process.run('git', ['init', '-b', branch, dir], environment: _env);
+    if (r.exitCode != 0) throw GitException(['init', '-b', branch, dir], r.exitCode, r.stderr as String);
+    final repo = GitRepository(dir);
+    if (initialCommit) {
+      final hasFiles = Directory(dir).listSync().any((e) => p.basename(e.path) != '.git');
+      if (!hasFiles) File(p.join(dir, 'README.md')).writeAsStringSync('# ${p.basename(dir)}\n');
+      await repo.run(['add', '-A']);
+      await repo.run(['commit', '-m', 'Initial commit']);
+    }
+    return repo;
+  }
+
+  static Future<int> clone(String url, String dest, void Function(String) onLine) async {
+    final proc = await Process.start('git', ['clone', '--progress', url, dest], environment: _env);
+    for (final s in [proc.stdout, proc.stderr]) {
+      s.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen((l) {
+        for (final part in l.split('\r')) {
+          if (part.trim().isNotEmpty) onLine(part);
+        }
+      });
+    }
+    return proc.exitCode;
+  }
+
+  // ---------------------------------------------------------------- reading
+
+  static const _logFormat = '%H$_fs%P$_fs%an$_fs%ae$_fs%at$_fs%cn$_fs%ct$_fs%s$_fs%b$_rs';
+
+  /// [revs] are the starting points, e.g. `['HEAD']`, `['--branches', '--remotes']`
+  /// or explicit ref names.
+  Future<List<Commit>> log({
+    List<String> revs = const ['HEAD'],
+    int limit = 2000,
+    int skip = 0,
+    bool firstParent = false,
+    bool noMerges = false,
+    bool simplifyByDecoration = false,
+    String? path,
+    String? grep,
+    String? author,
+  }) async {
+    final args = [
+      'log',
+      '--topo-order',
+      '--format=$_logFormat',
+      '-n',
+      '$limit',
+      if (skip > 0) '--skip=$skip',
+      if (grep != null && grep.isNotEmpty) ...['--regexp-ignore-case', '--grep=$grep'],
+      if (author != null && author.isNotEmpty) '--author=$author',
+      if (firstParent) '--first-parent',
+      if (noMerges) '--no-merges',
+      if (simplifyByDecoration) '--simplify-by-decoration',
+      ...revs,
+      if (path != null) ...['--', path],
+    ];
+    try {
+      final commits = parseLog(await run(args));
+      if (!firstParent) return commits;
+      // Only follow first parents so the graph doesn't open lanes for merged-in branches.
+      return [
+        for (final c in commits) c.parents.length > 1 ? c.withParents([c.parents.first]) : c,
+      ];
+    } on GitException catch (e) {
+      // Fresh repository without commits.
+      if (e.stderr.contains('does not have any commits') || e.stderr.contains("ambiguous argument 'HEAD'")) {
+        return const [];
+      }
+      rethrow;
+    }
+  }
+
+  static List<Commit> parseLog(String out) {
+    final commits = <Commit>[];
+    for (var rec in out.split(_rs)) {
+      rec = rec.replaceFirst(RegExp(r'^\n+'), '');
+      if (rec.isEmpty) continue;
+      final f = rec.split(_fs);
+      if (f.length < 9) continue;
+      commits.add(
+        Commit(
+          hash: f[0],
+          parents: f[1].isEmpty ? const [] : f[1].split(' '),
+          authorName: f[2],
+          authorEmail: f[3],
+          authorDate: DateTime.fromMillisecondsSinceEpoch(int.parse(f[4]) * 1000),
+          committerName: f[5],
+          commitDate: DateTime.fromMillisecondsSinceEpoch(int.parse(f[6]) * 1000),
+          subject: f[7],
+          body: f[8].trim(),
+        ),
+      );
+    }
+    return commits;
+  }
+
+  Future<List<GitRef>> refs() async {
+    final out = await run([
+      'for-each-ref',
+      '--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track,nobracket)',
+      'refs/heads',
+      'refs/remotes',
+      'refs/tags',
+    ]);
+    return parseRefs(out);
+  }
+
+  static List<GitRef> parseRefs(String out) {
+    final refs = <GitRef>[];
+    for (final line in const LineSplitter().convert(out)) {
+      final f = line.split(_fs);
+      if (f.length < 6) continue;
+      final full = f[0];
+      final target = f[2].isNotEmpty ? f[2] : f[1];
+      if (full.endsWith('/HEAD')) continue;
+      RefKind kind;
+      String short;
+      if (full.startsWith('refs/heads/')) {
+        kind = RefKind.localBranch;
+        short = full.substring(11);
+      } else if (full.startsWith('refs/remotes/')) {
+        kind = RefKind.remoteBranch;
+        short = full.substring(13);
+      } else if (full.startsWith('refs/tags/')) {
+        kind = RefKind.tag;
+        short = full.substring(10);
+      } else {
+        continue;
+      }
+      var ahead = 0, behind = 0;
+      final a = RegExp(r'ahead (\d+)').firstMatch(f[5]);
+      final b = RegExp(r'behind (\d+)').firstMatch(f[5]);
+      if (a != null) ahead = int.parse(a.group(1)!);
+      if (b != null) behind = int.parse(b.group(1)!);
+      refs.add(
+        GitRef(
+          name: short,
+          fullName: full,
+          kind: kind,
+          target: target,
+          isCurrent: f[3] == '*',
+          upstream: f[4].isEmpty ? null : f[4],
+          ahead: ahead,
+          behind: behind,
+        ),
+      );
+    }
+    return refs;
+  }
+
+  Future<List<StashEntry>> stashes() async {
+    final out = await run(['stash', 'list', '--format=%H$_fs%gd$_fs%gs'], allowFail: true);
+    final list = <StashEntry>[];
+    for (final line in const LineSplitter().convert(out)) {
+      final f = line.split(_fs);
+      if (f.length < 3) continue;
+      final m = RegExp(r'\{(\d+)\}').firstMatch(f[1]);
+      list.add(StashEntry(m == null ? list.length : int.parse(m.group(1)!), f[0], f[2]));
+    }
+    return list;
+  }
+
+  Future<RepoState> state() async {
+    final branch = (await run(['symbolic-ref', '--short', '-q', 'HEAD'], allowFail: true)).trim();
+    final head = (await run(['rev-parse', '-q', '--verify', 'HEAD'], allowFail: true)).trim();
+    final gitDir = (await run(['rev-parse', '--absolute-git-dir'])).trim();
+    String? op;
+    bool has(String n) => FileSystemEntity.typeSync(p.join(gitDir, n)) != FileSystemEntityType.notFound;
+    if (has('rebase-merge') || has('rebase-apply')) {
+      op = 'REBASING';
+    } else if (has('MERGE_HEAD')) {
+      op = 'MERGING';
+    } else if (has('CHERRY_PICK_HEAD')) {
+      op = 'CHERRY-PICKING';
+    } else if (has('REVERT_HEAD')) {
+      op = 'REVERTING';
+    }
+    return RepoState(currentBranch: branch.isEmpty ? null : branch, headHash: head, operation: op);
+  }
+
+  Future<List<String>> remotes() async => const LineSplitter().convert(await run(['remote'])).where((s) => s.isNotEmpty).toList();
+
+  /// Files changed by [commit] (against its first parent; root commits against the empty tree).
+  Future<List<FileChange>> commitFiles(Commit commit) async {
+    final range = commit.parents.isEmpty ? ['--root', commit.hash] : [commit.parents.first, commit.hash];
+    final names = await run(['diff-tree', '-r', '-M', '--no-commit-id', '--name-status', '-z', ...range]);
+    final stats = await run(['diff-tree', '-r', '-M', '--no-commit-id', '--numstat', '-z', ...range]);
+    return mergeStats(parseNameStatusZ(names), parseNumstatZ(stats));
+  }
+
+  static List<FileChange> parseNameStatusZ(String out) {
+    final parts = out.split('\x00');
+    final files = <FileChange>[];
+    var i = 0;
+    while (i < parts.length) {
+      final status = parts[i];
+      if (status.isEmpty) {
+        i++;
+        continue;
+      }
+      final kind = changeKindFromLetter(status);
+      if (kind == ChangeKind.renamed || kind == ChangeKind.copied) {
+        if (i + 2 >= parts.length) break;
+        files.add(FileChange(kind: kind, oldPath: parts[i + 1], path: parts[i + 2]));
+        i += 3;
+      } else {
+        if (i + 1 >= parts.length) break;
+        files.add(FileChange(kind: kind, path: parts[i + 1]));
+        i += 2;
+      }
+    }
+    return files;
+  }
+
+  /// Returns path -> (added, deleted); binary files map to (null, null).
+  static Map<String, (int?, int?)> parseNumstatZ(String out) {
+    final parts = out.split('\x00');
+    final map = <String, (int?, int?)>{};
+    var i = 0;
+    while (i < parts.length) {
+      final rec = parts[i];
+      if (rec.isEmpty) {
+        i++;
+        continue;
+      }
+      final f = rec.split('\t');
+      if (f.length < 3) {
+        i++;
+        continue;
+      }
+      final a = int.tryParse(f[0]);
+      final d = int.tryParse(f[1]);
+      if (f[2].isEmpty) {
+        // rename: "a\td\t\0old\0new\0"
+        if (i + 2 < parts.length) map[parts[i + 2]] = (a, d);
+        i += 3;
+      } else {
+        map[f[2]] = (a, d);
+        i++;
+      }
+    }
+    return map;
+  }
+
+  static List<FileChange> mergeStats(List<FileChange> files, Map<String, (int?, int?)> stats) => [
+    for (final f in files)
+      if (stats[f.path] case final s?) f.withStats(s.$1, s.$2) else f,
+  ];
+
+  Future<FileDiff> commitFileDiff(Commit commit, FileChange file, {int context = 3}) async {
+    final range = commit.parents.isEmpty ? ['--root', commit.hash] : [commit.parents.first, commit.hash];
+    final out = await run([
+      'diff-tree',
+      '-p',
+      '-M',
+      '--no-commit-id',
+      '-U$context',
+      ...range,
+      '--',
+      if (file.oldPath != null) file.oldPath!,
+      file.path,
+    ]);
+    return parseDiff(out);
+  }
+
+  /// Working tree status (staged + unstaged + untracked).
+  Future<List<FileChange>> status() async {
+    final out = await run(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+    final files = parseStatusZ(out);
+    if (files.isEmpty) return files;
+    final hasHead = (await run(['rev-parse', '-q', '--verify', 'HEAD'], allowFail: true)).trim().isNotEmpty;
+    if (!hasHead) return files;
+    final stats = parseNumstatZ(await run(['diff', 'HEAD', '-M', '--numstat', '-z'], allowFail: true));
+    return mergeStats(files, stats);
+  }
+
+  static List<FileChange> parseStatusZ(String out) {
+    final parts = out.split('\x00');
+    final files = <FileChange>[];
+    var i = 0;
+    while (i < parts.length) {
+      final rec = parts[i];
+      if (rec.length < 4) {
+        i++;
+        continue;
+      }
+      final x = rec[0], y = rec[1];
+      final path = rec.substring(3);
+      String? oldPath;
+      if (x == 'R' || x == 'C' || y == 'R' || y == 'C') {
+        oldPath = i + 1 < parts.length ? parts[i + 1] : null;
+        i += 2;
+      } else {
+        i++;
+      }
+      ChangeKind kind;
+      if (x == '?' && y == '?') {
+        kind = ChangeKind.untracked;
+      } else if (x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D')) {
+        kind = ChangeKind.conflicted;
+      } else {
+        kind = changeKindFromLetter(x != ' ' ? x : y);
+      }
+      files.add(FileChange(path: path, oldPath: oldPath, kind: kind, staged: x != ' ' && x != '?', unstaged: y != ' '));
+    }
+    files.sort((a, b) => a.path.compareTo(b.path));
+    return files;
+  }
+
+  Future<FileDiff> workingFileDiff(FileChange file, {int context = 3}) async {
+    if (file.kind == ChangeKind.untracked) {
+      final out = await run(['diff', '--no-index', '-U$context', '--', '/dev/null', file.path], okCodes: {0, 1});
+      return parseDiff(out);
+    }
+    final hasHead = (await run(['rev-parse', '-q', '--verify', 'HEAD'], allowFail: true)).trim().isNotEmpty;
+    final out = await run([
+      'diff',
+      if (hasHead) 'HEAD' else '--cached',
+      '-M',
+      '-U$context',
+      '--',
+      if (file.oldPath != null) file.oldPath!,
+      file.path,
+    ]);
+    return parseDiff(out);
+  }
+
+  static FileDiff parseDiff(String out) {
+    final lines = <DiffLine>[];
+    var oldNo = 0, newNo = 0, added = 0, removed = 0;
+    var binary = false;
+    var inHunk = false;
+    final hunkRe = RegExp(r'^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@');
+    for (final l in const LineSplitter().convert(out)) {
+      if (l.startsWith('@@')) {
+        final m = hunkRe.firstMatch(l);
+        if (m != null) {
+          oldNo = int.parse(m.group(1)!);
+          newNo = int.parse(m.group(2)!);
+        }
+        inHunk = true;
+        lines.add(DiffLine(DiffLineKind.hunkHeader, l));
+        continue;
+      }
+      if (l.startsWith('diff --git')) {
+        inHunk = false;
+        continue;
+      }
+      if (!inHunk) {
+        if (l.startsWith('Binary files')) binary = true;
+        // Hide the noisy header lines but keep renames/mode changes visible.
+        if (l.startsWith('rename ') ||
+            l.startsWith('new file') ||
+            l.startsWith('deleted file') ||
+            l.startsWith('old mode') ||
+            l.startsWith('new mode') ||
+            l.startsWith('Binary files') ||
+            l.startsWith('similarity')) {
+          lines.add(DiffLine(DiffLineKind.meta, l));
+        }
+        continue;
+      }
+      if (l.startsWith('+')) {
+        lines.add(DiffLine(DiffLineKind.added, l.substring(1), newNo: newNo++));
+        added++;
+      } else if (l.startsWith('-')) {
+        lines.add(DiffLine(DiffLineKind.removed, l.substring(1), oldNo: oldNo++));
+        removed++;
+      } else if (l.startsWith('\\')) {
+        lines.add(DiffLine(DiffLineKind.meta, l));
+      } else {
+        lines.add(DiffLine(DiffLineKind.context, l.isEmpty ? '' : l.substring(1), oldNo: oldNo++, newNo: newNo++));
+      }
+    }
+    return FileDiff(lines, isBinary: binary, added: added, removed: removed);
+  }
+
+  /// What `git add -A` would pick up right now (respecting .gitignore), and
+  /// what is being ignored (collapsed to directories). Sizes are in bytes;
+  /// a size of -1 marks a nested repository.
+  Future<({List<(String, int)> included, List<String> ignored})> previewUntracked() async {
+    final inc = await run(['ls-files', '-o', '--exclude-standard', '-z']);
+    final ign = await run(['ls-files', '-o', '-i', '--exclude-standard', '--directory', '-z']);
+    final included = <(String, int)>[];
+    for (final f in inc.split('\x00')) {
+      if (f.isEmpty) continue;
+      final full = p.join(path, f);
+      if (f.endsWith('/')) {
+        included.add((f, -1));
+      } else {
+        int size;
+        try {
+          size = File(full).lengthSync();
+        } catch (_) {
+          size = 0;
+        }
+        included.add((f, size));
+      }
+    }
+    return (included: included, ignored: ign.split('\x00').where((s) => s.isNotEmpty).toList());
+  }
+
+  /// Stages everything (respecting .gitignore) and makes the first commit.
+  Future<void> commitAll(String message) async {
+    await run(['add', '-A']);
+    await run(['commit', '-F', '-'], stdin: message);
+  }
+
+  Future<String> lastCommitMessage() async => (await run(['log', '-1', '--format=%B'], allowFail: true)).trim();
+
+  // ---------------------------------------------------------------- writing
+
+  Future<void> commit(String message, List<FileChange> files, {bool amend = false}) async {
+    final paths = <String>{
+      for (final f in files) ...[f.path, if (f.oldPath != null) f.oldPath!],
+    }.toList();
+    if (paths.isNotEmpty) await run(['add', '-A', '--', ...paths]);
+    await run([
+      'commit',
+      if (amend) '--amend',
+      '-F',
+      '-',
+      if (paths.isNotEmpty) ...['--', ...paths],
+    ], stdin: message);
+  }
+
+  Future<void> discard(List<FileChange> files) async {
+    final untracked = files.where((f) => f.kind == ChangeKind.untracked).map((f) => f.path).toList();
+    final tracked = <String>{
+      for (final f in files.where((f) => f.kind != ChangeKind.untracked)) ...[f.path, if (f.oldPath != null) f.oldPath!],
+    }.toList();
+    if (tracked.isNotEmpty) {
+      // Unstage added files first so restore doesn't complain about them.
+      await run(['reset', '-q', '--', ...tracked], allowFail: true);
+      await run(['checkout', 'HEAD', '--', ...tracked], allowFail: true);
+      // Files added in the index (not in HEAD) are now untracked leftovers.
+      await run(['clean', '-f', '-q', '--', ...tracked], allowFail: true);
+    }
+    if (untracked.isNotEmpty) await run(['clean', '-f', '-q', '--', ...untracked]);
+  }
+
+  Future<void> checkout(String ref) => run(['checkout', ref]);
+
+  /// Checks out a remote branch by creating (or reusing) a local tracking branch.
+  Future<void> checkoutRemote(String remoteBranch) async {
+    final local = remoteBranch.substring(remoteBranch.indexOf('/') + 1);
+    final exists = (await run(['rev-parse', '-q', '--verify', 'refs/heads/$local'], allowFail: true)).trim().isNotEmpty;
+    if (exists) {
+      await run(['checkout', local]);
+    } else {
+      await run(['checkout', '-b', local, '--track', remoteBranch]);
+    }
+  }
+
+  Future<void> createBranch(String name, String at, {bool checkout = false}) =>
+      checkout ? run(['checkout', '-b', name, at]) : run(['branch', name, at]);
+
+  Future<void> deleteBranch(String name, {bool force = false}) => run(['branch', force ? '-D' : '-d', name]);
+
+  Future<void> deleteRemoteBranch(String remoteBranch) {
+    final i = remoteBranch.indexOf('/');
+    return run(['push', remoteBranch.substring(0, i), '--delete', remoteBranch.substring(i + 1)]);
+  }
+
+  Future<void> renameBranch(String from, String to) => run(['branch', '-m', from, to]);
+
+  Future<void> createTag(String name, String at, {String? message}) =>
+      message == null || message.isEmpty ? run(['tag', name, at]) : run(['tag', '-a', name, '-F', '-', at], stdin: message);
+
+  Future<void> deleteTag(String name) => run(['tag', '-d', name]);
+
+  Future<void> merge(String ref, {bool noFf = false}) => run(['merge', if (noFf) '--no-ff', '--no-edit', ref]);
+
+  Future<void> rebase(String onto) => run(['rebase', onto]);
+
+  Future<void> cherryPick(String hash) => run(['cherry-pick', hash]);
+
+  Future<void> revert(String hash, {bool isMerge = false}) => run([
+    'revert',
+    '--no-edit',
+    if (isMerge) ...['-m', '1'],
+    hash,
+  ]);
+
+  Future<void> reset(String hash, String mode) => run(['reset', '--$mode', hash]);
+
+  Future<void> abortOperation(String op) {
+    switch (op) {
+      case 'REBASING':
+        return run(['rebase', '--abort']);
+      case 'MERGING':
+        return run(['merge', '--abort']);
+      case 'CHERRY-PICKING':
+        return run(['cherry-pick', '--abort']);
+      case 'REVERTING':
+        return run(['revert', '--abort']);
+    }
+    return Future.value();
+  }
+
+  Future<void> stashPush({String? message, bool includeUntracked = true}) => run([
+    'stash',
+    'push',
+    if (includeUntracked) '--include-untracked',
+    if (message != null && message.isNotEmpty) ...['-m', message],
+  ]);
+
+  Future<void> stashApply(StashEntry s, {bool pop = false}) => run(['stash', pop ? 'pop' : 'apply', s.ref]);
+
+  Future<void> stashDrop(StashEntry s) => run(['stash', 'drop', s.ref]);
+
+  Future<int> fetch(void Function(String) onLine) => stream(['fetch', '--all', '--prune', '--progress'], onLine);
+
+  Future<int> pull(void Function(String) onLine, {bool rebase = false}) =>
+      stream(['pull', '--progress', rebase ? '--rebase' : '--no-rebase'], onLine);
+
+  Future<int> push(void Function(String) onLine, {String? setUpstreamRemote, String? branch, bool force = false, bool tags = false}) => stream([
+    'push',
+    '--progress',
+    if (force) '--force-with-lease',
+    if (tags) '--follow-tags',
+    if (setUpstreamRemote != null && branch != null) ...['-u', setUpstreamRemote, branch],
+  ], onLine);
+
+  Future<int> pushTag(String tag, String remote, void Function(String) onLine) => stream(['push', '--progress', remote, 'refs/tags/$tag'], onLine);
+}
