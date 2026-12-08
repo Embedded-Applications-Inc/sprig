@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package_windows.ps1   # -> dist
 
 Unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
 
-The version comes from `version:` in `pubspec.yaml`.
+The version comes from `version:` in `pubspec.yaml`. On Windows the packaging script sets the build number to the commits since the last `v*` tag, so the title bar reads `Sprig 0.1.0` for a release and `Sprig 0.1.0+3` three commits after it.
 
 ## Design
 

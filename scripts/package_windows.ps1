@@ -13,7 +13,14 @@ $name = "sprig-$version-windows-x64"
 $out = Join-Path 'dist' $name
 $zip = Join-Path 'dist' "$name.zip"
 
-flutter build windows --release --suppress-analytics
+# Build number = commits since the last v* release tag (0 on the tag itself), so
+# builds between releases are told apart in the title bar and file version.
+# --always prints just a hash (no error) when there is no tag yet.
+$describe = git describe --tags --long --match 'v[0-9]*' --always
+$build = if ($describe -match '-(\d+)-g[0-9a-f]+$') { $Matches[1] } else { git rev-list --count HEAD }
+Write-Host "Build number $build ($describe)"
+
+flutter build windows --release --build-number $build --suppress-analytics
 if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }

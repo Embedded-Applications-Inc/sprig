@@ -30,9 +30,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1440, 900);
   // The version comes from pubspec.yaml via CMake (windows/runner/CMakeLists.txt).
-  const std::wstring title = L"Sprig " + std::to_wstring(FLUTTER_VERSION_MAJOR) + L"." +
-                             std::to_wstring(FLUTTER_VERSION_MINOR) + L"." +
-                             std::to_wstring(FLUTTER_VERSION_PATCH);
+  // scripts/package_windows.ps1 sets the build number to the commits since the
+  // last release tag, shown as "+N" so builds between releases can be told apart.
+  std::wstring title = L"Sprig " + std::to_wstring(FLUTTER_VERSION_MAJOR) + L"." +
+                       std::to_wstring(FLUTTER_VERSION_MINOR) + L"." +
+                       std::to_wstring(FLUTTER_VERSION_PATCH);
+  if constexpr (FLUTTER_VERSION_BUILD > 0) {
+    title += L"+" + std::to_wstring(FLUTTER_VERSION_BUILD);
+  }
   if (!window.Create(title, origin, size)) {
     return EXIT_FAILURE;
   }
