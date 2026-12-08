@@ -14,7 +14,12 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 - **Context menus** on commits: checkout, create branch or tag, merge, rebase, cherry-pick, revert, reset (soft/mixed/hard), copy hash or message.
 - **Daily actions**: commit (pick files, amend, Commit & Push), fetch, pull, push (publishes new branches with `-u`, force-with-lease), stash push/pop/apply/drop, discard changes, and abort a merge, rebase, cherry-pick or revert.
 - **Branch view menu** (toolbar, like TortoiseGit's log view options): current branch / all branches / chosen branches, include remotes or tags, first parent only, hide merges, compressed graph, label toggles. Saved per repo. Right-click a branch → "Show only this branch in log".
-- **Instant search** over message, author, email, hash and ref names.
+- **Search** as you type, with options for which fields to search (message, author, hash, branches and tags, changed paths), regex, match case, and an author-date range (From/To, or the last 7 days, 30 days or year).
+- **Compare revisions**: Ctrl+click (or Shift+click) a second commit to diff the two. Right-click a commit for "Compare with working tree", "Compare with HEAD", or compare with the previously selected commit.
+- **File history and blame**: right-click a file and choose "Show history of this file" (optionally following renames). The log narrows to that file and the graph stays connected. **Blame** shows who changed each line, colour-coded by age. Click a line to see its commit, double-click to jump to it in the log, or "Blame before this change" to step back through history.
+- **Open or save any version**: "Open this version" or "Open previous version" opens the file in its default app (KiCad, a PDF viewer and so on), and "Save this version as…" saves a copy. Double-clicking a file opens it. The **⋮** menu above the diff has the same actions.
+- **Conflict resolution**: conflicted files get *Merge tool*, *Use mine*, *Use theirs*, *Edit file* and *Mark resolved* buttons. The merge tool is your `merge.tool`, or the first of Meld, KDiff3 or TortoiseGitMerge that's installed. **Continue** finishes a rebase, cherry-pick or revert, and **Abort** cancels it.
+- **Reflog** (toolbar button) lists where HEAD or a branch has been. Right-click an entry to create a branch there, check it out or reset to it, so you can get commits back after a bad reset or rebase.
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - Light, dark and system themes.
@@ -31,6 +36,8 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 | `Ctrl+Shift+T` | Fetch |
 | `↑ ↓ PgUp PgDn Home End` | Move through commits |
 | `Ctrl+Enter` (in the commit dialog) | Commit |
+| `Ctrl`/`Shift`+click a commit | Compare it with the selected commit |
+| Double-click a changed file | Open that version |
 | Middle-click a tab | Close it |
 
 ## Running

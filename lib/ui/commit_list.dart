@@ -94,6 +94,8 @@ class _CommitListState extends State<CommitList> {
 
     return Column(
       children: [
+        if (c.pathFilter != null) _PathBanner(c: c),
+        if (c.comparing) _CompareHint(c: c),
         _Header(graphW: graphW),
         const Divider(),
         Expanded(
@@ -122,7 +124,7 @@ class _CommitListState extends State<CommitList> {
             child: items.isEmpty
                 ? Center(
                     child: Text(
-                      c.loading ? 'Loading…' : (c.filter.isEmpty ? 'No commits yet' : 'No commits match "${c.filter}"'),
+                      c.loading ? 'Loading…' : (!c.hasClientFilter ? 'No commits yet' : 'No commits match the search'),
                       style: TextStyle(color: scheme.outline),
                     ),
                   )
@@ -131,7 +133,7 @@ class _CommitListState extends State<CommitList> {
                     child: ListView.builder(
                       controller: _scroll,
                       itemExtent: _rowH,
-                      itemCount: items.length + (c.hasMore && c.filter.isEmpty ? 1 : 0),
+                      itemCount: items.length + (c.hasMore && !c.hasClientFilter ? 1 : 0),
                       itemBuilder: (context, i) {
                         if (i == items.length) {
                           return Center(
@@ -148,15 +150,23 @@ class _CommitListState extends State<CommitList> {
                           row: showGraph ? v.row : null,
                           graphW: graphW,
                           selected: selected,
+                          compared: c.comparing && id == c.compareId,
                           onTap: () {
                             _focus.requestFocus();
-                            c.select(id);
+                            // Ctrl/Shift-click picks a second commit to compare with.
+                            final kb = HardwareKeyboard.instance;
+                            if ((kb.isControlPressed || kb.isMetaPressed || kb.isShiftPressed) && c.selectedId != null && id != c.selectedId) {
+                              c.setCompare(id);
+                            } else {
+                              c.select(id);
+                            }
                           },
                           onSecondary: (pos) {
                             _focus.requestFocus();
-                            c.select(id);
+                            final previous = c.comparing ? null : c.selectedId;
+                            if (id != c.selectedId) c.select(id);
                             if (v.commit != null) {
-                              showActionMenu(context, pos, commitMenu(actions, c, v.commit!));
+                              showActionMenu(context, pos, commitMenu(actions, c, v.commit!, previous: previous));
                             } else {
                               showActionMenu(context, pos, [
                                 MenuAction('Commit…', icon: Icons.check, onTap: actions.commit),
@@ -226,6 +236,7 @@ class _CommitRow extends StatefulWidget {
   final GraphRow? row;
   final double graphW;
   final bool selected;
+  final bool compared;
   final VoidCallback onTap;
   final void Function(Offset) onSecondary;
   final RepoActions actions;
@@ -236,6 +247,7 @@ class _CommitRow extends StatefulWidget {
     required this.row,
     required this.graphW,
     required this.selected,
+    this.compared = false,
     required this.onTap,
     required this.onSecondary,
     required this.actions,
@@ -256,6 +268,8 @@ class _CommitRowState extends State<_CommitRow> {
     final isHead = commit != null && commit.hash == c.state.headHash;
     final bg = widget.selected
         ? scheme.primaryContainer.withValues(alpha: 0.65)
+        : widget.compared
+        ? scheme.tertiaryContainer.withValues(alpha: 0.65)
         : (_hover ? scheme.surfaceContainerHighest.withValues(alpha: 0.6) : null);
 
     final dim = scheme.outline;
@@ -507,6 +521,90 @@ class Avatar extends StatelessWidget {
           initials,
           style: TextStyle(fontSize: size * 0.42, color: Colors.white, fontWeight: FontWeight.w700),
         ),
+      ),
+    );
+  }
+}
+
+/// Shown above the log while it's limited to one file's history.
+class _PathBanner extends StatelessWidget {
+  final RepoController c;
+  const _PathBanner({required this.c});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      color: scheme.secondaryContainer.withValues(alpha: 0.7),
+      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+      child: Row(
+        children: [
+          Icon(Icons.history, size: 18, color: scheme.onSecondaryContainer),
+          const SizedBox(width: 8),
+          Text('History of ', style: TextStyle(color: scheme.onSecondaryContainer)),
+          Flexible(
+            child: Text(
+              c.pathFilter!,
+              overflow: TextOverflow.ellipsis,
+              style: monoStyle.copyWith(fontWeight: FontWeight.w700, color: scheme.onSecondaryContainer),
+            ),
+          ),
+          const Spacer(),
+          FilterChip(
+            label: const Text('Follow renames'),
+            tooltip: 'Also show history from before the file was renamed (the graph is simplified)',
+            selected: c.followRenames,
+            visualDensity: VisualDensity.compact,
+            onSelected: (v) => c.showHistory(c.pathFilter, follow: v),
+          ),
+          const SizedBox(width: 4),
+          TextButton.icon(onPressed: () => c.showHistory(null), icon: const Icon(Icons.close, size: 16), label: const Text('Show all')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Explains compare mode and offers a way out.
+class _CompareHint extends StatelessWidget {
+  final RepoController c;
+  const _CompareHint({required this.c});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (from, to) = c.compareRange;
+    String label(String? id) => id == null ? 'working tree' : id.substring(0, 7);
+    return Container(
+      color: scheme.tertiaryContainer.withValues(alpha: 0.7),
+      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+      child: Row(
+        children: [
+          Icon(Icons.compare_arrows, size: 18, color: scheme.onTertiaryContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: TextStyle(color: scheme.onTertiaryContainer),
+                children: [
+                  const TextSpan(text: 'Comparing '),
+                  TextSpan(
+                    text: label(from),
+                    style: monoStyle.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const TextSpan(text: '  →  '),
+                  TextSpan(
+                    text: label(to),
+                    style: monoStyle.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const TextSpan(text: '   ·  Ctrl+click another commit to change'),
+                ],
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          TextButton.icon(onPressed: () => c.setCompare(null), icon: const Icon(Icons.close, size: 16), label: const Text('Stop comparing')),
+        ],
       ),
     );
   }

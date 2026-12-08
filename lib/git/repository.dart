@@ -148,6 +148,7 @@ class GitRepository {
     bool noMerges = false,
     bool simplifyByDecoration = false,
     String? path,
+    bool follow = false,
     String? grep,
     String? author,
   }) async {
@@ -163,11 +164,16 @@ class GitRepository {
       if (firstParent) '--first-parent',
       if (noMerges) '--no-merges',
       if (simplifyByDecoration) '--simplify-by-decoration',
+      // For path-limited logs, --parents makes %P show rewritten parents
+      // (the previous commit that touched the path), so the graph stays connected.
+      // --follow can't rewrite parents; the caller prunes them instead.
+      if (path != null) follow ? '--follow' : '--parents',
       ...revs,
       if (path != null) ...['--', path],
     ];
     try {
-      final commits = parseLog(await run(args));
+      var commits = parseLog(await run(args));
+      if (path != null && follow) commits = pruneParents(commits);
       if (!firstParent) return commits;
       // Only follow first parents so the graph doesn't open lanes for merged-in branches.
       return [
@@ -180,6 +186,20 @@ class GitRepository {
       }
       rethrow;
     }
+  }
+
+  /// Drops parents that aren't in [commits], so graph lanes end instead of dangling.
+  static List<Commit> pruneParents(List<Commit> commits) {
+    final have = {for (final c in commits) c.hash};
+    final out = <Commit>[];
+    for (var i = 0; i < commits.length; i++) {
+      final c = commits[i];
+      var ps = c.parents.where(have.contains).toList();
+      // With --follow, link to the next listed commit to keep a continuous line.
+      if (ps.isEmpty && i + 1 < commits.length) ps = [commits[i + 1].hash];
+      out.add(ps.length == c.parents.length && ps.every(c.parents.contains) ? c : c.withParents(ps));
+    }
+    return out;
   }
 
   static List<Commit> parseLog(String out) {
@@ -358,6 +378,96 @@ class GitRepository {
     for (final f in files)
       if (stats[f.path] case final s?) f.withStats(s.$1, s.$2) else f,
   ];
+
+  /// Files that differ between [from] and [to] (`null` = working tree).
+  Future<List<FileChange>> diffFiles(String from, String? to) async {
+    final range = [from, ?to];
+    final names = await run(['diff', '-M', '--name-status', '-z', ...range]);
+    final stats = await run(['diff', '-M', '--numstat', '-z', ...range]);
+    return mergeStats(parseNameStatusZ(names), parseNumstatZ(stats));
+  }
+
+  Future<FileDiff> diffFile(String from, String? to, FileChange file, {int context = 3}) async {
+    final out = await run(['diff', '-M', '-U$context', from, ?to, '--', ?file.oldPath, file.path]);
+    return parseDiff(out);
+  }
+
+  /// Raw bytes of [path] at [rev] (binary-safe).
+  Future<List<int>> showFile(String rev, String path) async {
+    final r = await Process.run(
+      'git',
+      [..._baseArgs, 'show', '$rev:$path'],
+      workingDirectory: this.path,
+      environment: _env,
+      stdoutEncoding: null,
+      stderrEncoding: const Utf8Codec(allowMalformed: true),
+    );
+    if (r.exitCode != 0) throw GitException(['show', '$rev:$path'], r.exitCode, r.stderr as String);
+    return r.stdout as List<int>;
+  }
+
+  /// Blames [path] at [rev], or the working-tree file when [rev] is null.
+  Future<List<BlameLine>> blame(String? rev, String path) async {
+    final out = await run(['blame', '--porcelain', '-M', '-C', ?rev, '--', path]);
+    return parseBlame(out);
+  }
+
+  static List<BlameLine> parseBlame(String out) {
+    final info = <String, BlameCommit>{};
+    final lines = <BlameLine>[];
+    final headerRe = RegExp(r'^([0-9a-f]{40}) (\d+) (\d+)');
+    String? cur;
+    var pending = <String, String>{};
+    var lineNo = 0;
+    for (final l in const LineSplitter().convert(out)) {
+      if (l.startsWith('\t')) {
+        final h = cur!;
+        if (!info.containsKey(h)) {
+          info[h] = BlameCommit(
+            hash: h,
+            author: pending['author'] ?? '',
+            authorEmail: (pending['author-mail'] ?? '').replaceAll(RegExp(r'[<>]'), ''),
+            date: DateTime.fromMillisecondsSinceEpoch(int.tryParse(pending['author-time'] ?? '0')! * 1000),
+            summary: pending['summary'] ?? '',
+            previous: pending['previous']?.split(' ').first,
+            previousPath: pending['previous']?.split(' ').skip(1).join(' '),
+            filename: pending['filename'] ?? '',
+          );
+        }
+        lines.add(BlameLine(info[h]!, lineNo, l.substring(1)));
+        pending = {};
+        continue;
+      }
+      final m = headerRe.firstMatch(l);
+      if (m != null) {
+        cur = m.group(1);
+        lineNo = int.parse(m.group(3)!);
+        continue;
+      }
+      final sp = l.indexOf(' ');
+      if (sp > 0) {
+        pending[l.substring(0, sp)] = l.substring(sp + 1);
+      } else {
+        pending[l] = '';
+      }
+    }
+    return lines;
+  }
+
+  Future<List<ReflogEntry>> reflog(String ref, {int limit = 500}) async {
+    final out = await run(['reflog', 'show', '-n', '$limit', '--format=%H$_fs%gd$_fs%gs$_fs%ct$_fs%s', ref, '--'], allowFail: true);
+    return [
+      for (final l in const LineSplitter().convert(out))
+        if (l.split(_fs) case [final h, final sel, final gs, final ct, final subj, ...])
+          ReflogEntry(hash: h, selector: sel, action: gs, date: DateTime.fromMillisecondsSinceEpoch((int.tryParse(ct) ?? 0) * 1000), subject: subj),
+    ];
+  }
+
+  /// Hashes of commits (reachable from [revs]) that touch a path matching [pattern].
+  Future<Set<String>> hashesTouchingPath(List<String> revs, String pattern, {int limit = 20000}) async {
+    final out = await run(['log', '--format=%H', '-n', '$limit', ...revs, '--', ':(glob,icase)**/*$pattern*'], allowFail: true);
+    return const LineSplitter().convert(out).where((s) => s.isNotEmpty).toSet();
+  }
 
   Future<FileDiff> commitFileDiff(Commit commit, FileChange file, {int context = 3}) async {
     final range = commit.parents.isEmpty ? ['--root', commit.hash] : [commit.parents.first, commit.hash];
@@ -595,6 +705,52 @@ class GitRepository {
   ]);
 
   Future<void> reset(String hash, String mode) => run(['reset', '--$mode', hash]);
+
+  /// Resolves a conflicted file by taking one side. A side that deleted the file removes it.
+  Future<void> resolveWith(String path, {required bool ours}) async {
+    try {
+      await run(['checkout', ours ? '--ours' : '--theirs', '--', path]);
+      await run(['add', '--', path]);
+    } on GitException catch (e) {
+      if (e.stderr.contains('does not have') || e.stderr.contains('version')) {
+        await run(['rm', '-q', '--', path]);
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  Future<void> markResolved(List<String> paths) => run(['add', '--', ...paths]);
+
+  /// Merge tool to use: the configured merge.tool, else the first installed one we know.
+  Future<String?> mergeTool() async {
+    final configured = (await run(['config', '--get', 'merge.tool'], allowFail: true)).trim();
+    if (configured.isNotEmpty) return configured;
+    final candidates = Platform.isWindows
+        ? const {'tortoisemerge': 'TortoiseGitMerge', 'kdiff3': 'kdiff3', 'meld': 'meld', 'bc': 'BComp', 'p4merge': 'p4merge'}
+        : const {'meld': 'meld', 'kdiff3': 'kdiff3', 'bc': 'bcompare', 'p4merge': 'p4merge'};
+    for (final e in candidates.entries) {
+      try {
+        final r = await Process.run(Platform.isWindows ? 'where' : 'which', [e.value]);
+        if (r.exitCode == 0) return e.key;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<int> runMergeTool(String tool, String path, void Function(String) onLine) =>
+      stream(['-c', 'mergetool.keepBackup=false', 'mergetool', '--no-prompt', '--tool=$tool', '--', path], onLine);
+
+  /// Continues a rebase/cherry-pick/revert after conflicts are resolved (no editor).
+  Future<void> continueOperation(String op) {
+    final cmd = switch (op) {
+      'REBASING' => 'rebase',
+      'CHERRY-PICKING' => 'cherry-pick',
+      'REVERTING' => 'revert',
+      _ => 'merge',
+    };
+    return run(['-c', 'core.editor=true', cmd, '--continue']);
+  }
 
   Future<void> abortOperation(String op) {
     switch (op) {

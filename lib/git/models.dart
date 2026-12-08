@@ -149,3 +149,41 @@ class RepoState {
   final String? operation; // "MERGING", "REBASING", ... or null
   const RepoState({this.currentBranch, required this.headHash, this.operation});
 }
+
+class BlameCommit {
+  final String hash;
+  final String author;
+  final String authorEmail;
+  final DateTime date;
+  final String summary;
+  final String? previous; // parent commit to blame "before this change"
+  final String? previousPath;
+  final String filename;
+  const BlameCommit({
+    required this.hash,
+    required this.author,
+    required this.authorEmail,
+    required this.date,
+    required this.summary,
+    required this.filename,
+    this.previous,
+    this.previousPath,
+  });
+  bool get isUncommitted => hash.startsWith('0000000');
+}
+
+class BlameLine {
+  final BlameCommit commit;
+  final int lineNo;
+  final String text;
+  const BlameLine(this.commit, this.lineNo, this.text);
+}
+
+class ReflogEntry {
+  final String hash;
+  final String selector; // HEAD@{3}
+  final String action; // "checkout: moving from a to b"
+  final DateTime date;
+  final String subject;
+  const ReflogEntry({required this.hash, required this.selector, required this.action, required this.date, required this.subject});
+}

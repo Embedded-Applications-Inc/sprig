@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../git/models.dart';
 import '../repo_controller.dart';
@@ -37,7 +36,9 @@ class DetailsPanel extends StatelessWidget {
           // Cap the header so the file list always keeps some room.
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: (box.maxHeight * 0.55).clamp(0, 260)),
-            child: commit != null
+            child: c.comparing
+                ? SingleChildScrollView(child: _CompareHeader(c: c))
+                : commit != null
                 ? _CommitHeader(c: c, commit: commit, actions: actions)
                 : SingleChildScrollView(
                     child: _WorkTreeHeader(c: c, actions: actions),
@@ -78,20 +79,15 @@ class DetailsPanel extends StatelessWidget {
                   color: sel ? scheme.primaryContainer.withValues(alpha: 0.6) : Colors.transparent,
                   child: InkWell(
                     onTap: () => c.selectFile(f),
-                    onSecondaryTapUp: (d) => showActionMenu(context, d.globalPosition, [
-                      MenuAction(
-                        'Copy path',
-                        icon: Icons.content_copy,
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: f.path));
-                          c.onMessage?.call('Copied path');
-                        },
-                      ),
-                      if (isWT) ...[
-                        const MenuAction.divider(),
-                        MenuAction('Discard changes…', icon: Icons.undo, danger: true, onTap: () => actions.discard([f])),
-                      ],
-                    ]),
+                    onDoubleTap: () {
+                      final (thisRev, _) = fileRevisions(c);
+                      if (f.kind == ChangeKind.deleted) return;
+                      thisRev == null ? actions.openWorkingFile(f.path) : actions.openRevision(thisRev, f.path);
+                    },
+                    onSecondaryTapUp: (d) {
+                      c.selectFile(f);
+                      showActionMenu(context, d.globalPosition, fileMenu(actions, c, f));
+                    },
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: Row(
@@ -242,6 +238,7 @@ class _WorkTreeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final conflicts = c.workingChanges.where((f) => f.kind == ChangeKind.conflicted).toList();
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
@@ -256,11 +253,36 @@ class _WorkTreeHeader extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text('on ${c.state.currentBranch ?? 'detached HEAD'}', style: TextStyle(color: scheme.outline, fontSize: 12.5)),
+          if (conflicts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(6)),
+              child: Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded, size: 18, color: scheme.onErrorContainer),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${conflicts.length} conflicted file${conflicts.length == 1 ? '' : 's'} — right-click a file (or use the buttons above the diff) to resolve.',
+                      style: TextStyle(fontSize: 12.5, color: scheme.onErrorContainer),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             children: [
+              if (c.state.operation != null && c.state.operation != 'MERGING')
+                FilledButton.icon(
+                  onPressed: conflicts.isEmpty ? actions.continueOperation : null,
+                  icon: const Icon(Icons.play_arrow, size: 18),
+                  label: Text('Continue ${c.state.operation!.toLowerCase()}'),
+                ),
               FilledButton.icon(onPressed: actions.commit, icon: const Icon(Icons.check, size: 18), label: const Text('Commit…')),
               OutlinedButton.icon(onPressed: actions.stash, icon: const Icon(Icons.inventory_2_outlined, size: 18), label: const Text('Stash')),
               TextButton.icon(
@@ -330,6 +352,17 @@ class _DiffPaneState extends State<DiffPane> {
                   onSelectionChanged: (s) => setState(() => _sideBySide = s.first),
                 ),
                 const SizedBox(width: 6),
+                if (f != null)
+                  Builder(
+                    builder: (bctx) => IconButton(
+                      tooltip: 'File actions: history, blame, open…',
+                      icon: const Icon(Icons.more_vert, size: 18),
+                      onPressed: () {
+                        final box = bctx.findRenderObject() as RenderBox;
+                        showActionMenu(context, box.localToGlobal(box.size.bottomLeft(Offset.zero)), fileMenu(RepoActions(context, c), c, f));
+                      },
+                    ),
+                  ),
                 IconButton(
                   tooltip: c.wholeFile ? 'Show changes only' : 'Show whole file',
                   isSelected: c.wholeFile,
@@ -342,6 +375,7 @@ class _DiffPaneState extends State<DiffPane> {
           ),
         ),
         const Divider(),
+        if (f != null && f.kind == ChangeKind.conflicted && c.selectedId == workTreeId && !c.comparing) _ConflictBar(c: c, file: f),
         Expanded(
           child: f == null
               ? Center(
@@ -354,6 +388,107 @@ class _DiffPaneState extends State<DiffPane> {
               : DiffView(diff: c.diff, sideBySide: _sideBySide),
         ),
       ],
+    );
+  }
+}
+
+/// Resolve buttons shown above the diff of a conflicted file.
+class _ConflictBar extends StatelessWidget {
+  final RepoController c;
+  final FileChange file;
+  const _ConflictBar({required this.c, required this.file});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final a = RepoActions(context, c);
+    return Container(
+      color: scheme.errorContainer.withValues(alpha: 0.8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Conflict',
+            style: TextStyle(fontWeight: FontWeight.w700, color: scheme.onErrorContainer),
+          ),
+          FilledButton.icon(onPressed: () => a.mergeTool(file), icon: const Icon(Icons.merge_type, size: 16), label: const Text('Merge tool')),
+          OutlinedButton(onPressed: () => a.resolveWith(file, ours: true), child: const Text('Use mine')),
+          OutlinedButton(onPressed: () => a.resolveWith(file, ours: false), child: const Text('Use theirs')),
+          OutlinedButton(onPressed: () => a.openWorkingFile(file.path), child: const Text('Edit file')),
+          TextButton.icon(onPressed: () => a.markResolved([file]), icon: const Icon(Icons.check, size: 16), label: const Text('Mark resolved')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Header while two revisions are being compared.
+class _CompareHeader extends StatelessWidget {
+  final RepoController c;
+  const _CompareHeader({required this.c});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (from, to) = c.compareRange;
+    Widget side(String label, String? id) {
+      final commit = id == null ? null : c.commits.where((x) => x.hash == id).firstOrNull;
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 42,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12, color: scheme.outline, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(4)),
+            child: Text(id == null ? 'working tree' : id.substring(0, 7), style: monoStyle.copyWith(fontSize: 12)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              commit == null
+                  ? (id == null ? 'Uncommitted changes on disk' : '')
+                  : '${commit.subject}\n${commit.authorName} · ${relativeTime(commit.authorDate)}',
+              style: const TextStyle(fontSize: 12.5),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.compare_arrows, color: scheme.tertiary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Comparing revisions',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(onPressed: () => c.setCompare(null), child: const Text('Done')),
+            ],
+          ),
+          const SizedBox(height: 8),
+          side('from', from),
+          const SizedBox(height: 6),
+          side('to', to),
+        ],
+      ),
     );
   }
 }

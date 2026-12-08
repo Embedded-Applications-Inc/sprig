@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../git/models.dart';
 import '../repo_controller.dart';
 import 'actions.dart';
 import 'commit_list.dart';
 import 'details_panel.dart';
 import 'sidebar.dart';
 import 'split.dart';
+import 'search_options.dart';
 import 'view_menu.dart';
 
 class FetchIntent extends Intent {
@@ -186,7 +188,7 @@ class _RepoPageState extends State<RepoPage> {
           tool(Icons.call_split, 'Branch', 'Create a branch at HEAD', () => actions.createBranch('HEAD', c.state.currentBranch ?? 'HEAD')),
           const Spacer(),
           SizedBox(
-            width: winW < 1450 ? 210 : 280,
+            width: winW < 1450 ? 250 : 320,
             child: TextField(
               controller: _search,
               focusNode: _searchFocus,
@@ -196,21 +198,38 @@ class _RepoPageState extends State<RepoPage> {
                 hintText: 'Search message, author, hash, ref  (Ctrl+F)',
                 prefixIcon: const Icon(Icons.search, size: 18),
                 prefixIconConstraints: const BoxConstraints(minWidth: 34),
-                suffixIcon: c.filter.isEmpty
-                    ? null
-                    : IconButton(
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (c.pathSearching)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 4),
+                        child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                      ),
+                    if (c.filterError != null)
+                      Tooltip(
+                        message: 'Invalid regex: ${c.filterError}',
+                        child: Icon(Icons.error_outline, size: 16, color: Theme.of(context).colorScheme.error),
+                      ),
+                    if (c.filter.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Clear',
                         icon: const Icon(Icons.close, size: 16),
                         onPressed: () {
                           _search.clear();
                           c.setFilter('');
                         },
                       ),
+                    SearchOptionsButton(c: c),
+                  ],
+                ),
               ),
             ),
           ),
           const SizedBox(width: 8),
           BranchViewButton(c: c),
           const SizedBox(width: 4),
+          IconButton(tooltip: 'Reflog — recover lost commits', onPressed: actions.reflog, icon: const Icon(Icons.restore_page_outlined)),
           IconButton(
             tooltip: 'Refresh (F5)',
             onPressed: c.loading ? null : () => c.refresh(),
@@ -223,7 +242,7 @@ class _RepoPageState extends State<RepoPage> {
 
   Widget _operationBanner(BuildContext context, RepoActions actions) {
     final scheme = Theme.of(context).colorScheme;
-    final conflicts = c.workingChanges.where((f) => f.kind.name == 'conflicted').length;
+    final conflicts = c.workingChanges.where((f) => f.kind == ChangeKind.conflicted).length;
     return Container(
       color: scheme.tertiaryContainer,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -233,11 +252,14 @@ class _RepoPageState extends State<RepoPage> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              '${c.state.operation} in progress${conflicts > 0 ? ' — $conflicts conflicted file${conflicts == 1 ? '' : 's'}. Resolve them in your editor, then commit.' : ' — commit to continue.'}',
+              '${c.state.operation} in progress${conflicts > 0 ? ' — $conflicts conflicted file${conflicts == 1 ? '' : 's'}. Resolve them from the file list, then ${c.state.operation == 'MERGING' ? 'commit' : 'continue'}.' : (c.state.operation == 'MERGING' ? ' — commit to finish.' : ' — continue when ready.')}',
               style: TextStyle(color: scheme.onTertiaryContainer),
             ),
           ),
-          TextButton(onPressed: actions.commit, child: const Text('Commit…')),
+          if (c.state.operation == 'MERGING')
+            TextButton(onPressed: actions.commit, child: const Text('Commit…'))
+          else
+            TextButton(onPressed: conflicts > 0 ? null : actions.continueOperation, child: const Text('Continue')),
           TextButton(
             onPressed: actions.abortOperation,
             child: Text('Abort', style: TextStyle(color: scheme.error)),

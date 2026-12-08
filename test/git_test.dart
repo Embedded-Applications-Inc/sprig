@@ -220,6 +220,73 @@ void main() {
       expect(compressed.length, lessThan(5));
     });
 
+    test('compare, path history, blame, show, reflog, path search', () async {
+      File('${dir.path}/a.txt').writeAsStringSync('one\ntwo\n');
+      File('${dir.path}/b.txt').writeAsStringSync('b\n');
+      await repo.commit('first', await repo.status());
+      File('${dir.path}/b.txt').writeAsStringSync('b2\n');
+      await repo.commit('touch b', await repo.status());
+      File('${dir.path}/a.txt').writeAsStringSync('one\nTWO\nthree\n');
+      await repo.commit('edit a', await repo.status());
+      final log = await repo.log();
+      final first = log.last.hash, last = log.first.hash;
+
+      final files = await repo.diffFiles(first, last);
+      expect(files.map((f) => f.path).toSet(), {'a.txt', 'b.txt'});
+      final d = await repo.diffFile(first, last, files.firstWhere((f) => f.path == 'a.txt'));
+      expect(d.added, 2);
+
+      File('${dir.path}/a.txt').writeAsStringSync('changed\n');
+      expect((await repo.diffFiles(last, null)).single.path, 'a.txt');
+
+      // Path history skips 'touch b' and its parent links are rewritten.
+      final hist = await repo.log(path: 'a.txt');
+      expect(hist.map((c) => c.subject), ['edit a', 'first']);
+      expect(hist.first.parents, [hist.last.hash]);
+      expect(computeGraph(hist).every((r) => r.width == 1), isTrue);
+      final follow = await repo.log(path: 'a.txt', follow: true);
+      expect(follow.first.parents, [follow.last.hash]);
+
+      final blame = await repo.blame(last, 'a.txt');
+      expect(blame.map((l) => l.text), ['one', 'TWO', 'three']);
+      expect(blame[0].commit.summary, 'first');
+      expect(blame[1].commit.summary, 'edit a');
+      expect(blame[1].commit.previous, log[1].hash); // the parent of 'edit a'
+      expect((await repo.blame(null, 'a.txt')).single.commit.isUncommitted, isTrue);
+
+      expect(String.fromCharCodes(await repo.showFile(first, 'a.txt')), 'one\ntwo\n');
+
+      final rl = await repo.reflog('HEAD');
+      expect(rl.first.hash, last);
+      expect(rl.first.action, startsWith('commit'));
+
+      expect(await repo.hashesTouchingPath(['HEAD'], 'B.TX'), {log[1].hash, first});
+    });
+
+    test('resolve conflicts with ours/theirs and continue a cherry-pick', () async {
+      File('${dir.path}/c.txt').writeAsStringSync('base\n');
+      await repo.commit('base', await repo.status());
+      await repo.createBranch('other', 'HEAD');
+      File('${dir.path}/c.txt').writeAsStringSync('mine\n');
+      await repo.commit('mine', await repo.status());
+      await repo.checkout('other');
+      File('${dir.path}/c.txt').writeAsStringSync('theirs\n');
+      await repo.commit('theirs', await repo.status());
+      final theirs = (await repo.log()).first.hash;
+      await repo.checkout('main');
+
+      await expectLater(repo.cherryPick(theirs), throwsA(isA<GitException>()));
+      expect((await repo.state()).operation, 'CHERRY-PICKING');
+      expect((await repo.status()).single.kind, ChangeKind.conflicted);
+
+      await repo.resolveWith('c.txt', ours: false);
+      expect(File('${dir.path}/c.txt').readAsStringSync(), 'theirs\n');
+      expect((await repo.status()).single.kind, isNot(ChangeKind.conflicted));
+      await repo.continueOperation('CHERRY-PICKING');
+      expect((await repo.state()).operation, isNull);
+      expect((await repo.log()).first.subject, 'theirs');
+    });
+
     test('amend replaces last commit', () async {
       File('${dir.path}/a.txt').writeAsStringSync('1\n');
       await repo.commit('typo', await repo.status());

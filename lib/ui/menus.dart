@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../git/models.dart';
 import '../repo_controller.dart';
@@ -42,11 +43,22 @@ Future<void> showActionMenu(BuildContext context, Offset position, List<MenuActi
   if (selected != null) items[selected].onTap?.call();
 }
 
-List<MenuAction> commitMenu(RepoActions a, RepoController c, Commit commit) {
+/// [previous] is what was selected before this right-click, offered as a compare target.
+List<MenuAction> commitMenu(RepoActions a, RepoController c, Commit commit, {String? previous}) {
   final isHead = commit.hash == c.state.headHash;
   final cur = c.state.currentBranch;
   final label = (c.refsByHash[commit.hash]?.firstOrNull?.name) ?? commit.shortHash;
   return [
+    if (previous != null && previous != commit.hash)
+      MenuAction(
+        'Compare with ${previous == workTreeId ? 'working tree' : previous.substring(0, 7)}',
+        icon: Icons.compare_arrows,
+        onTap: () => c.setCompare(previous),
+      ),
+    MenuAction('Compare with working tree', icon: Icons.difference_outlined, onTap: () => c.compareWithWorkTree(commit.hash)),
+    if (!isHead && c.state.headHash.isNotEmpty)
+      MenuAction('Compare with HEAD', icon: Icons.compare_arrows, onTap: () => c.setCompare(c.state.headHash)),
+    const MenuAction.divider(),
     MenuAction('Checkout', icon: Icons.login, onTap: isHead && cur != null ? null : () => a.checkoutCommit(commit)),
     MenuAction('Create branch here…', icon: Icons.call_split, onTap: () => a.createBranch(commit.hash, label)),
     MenuAction('Create tag here…', icon: Icons.sell_outlined, onTap: () => a.createTag(commit.hash, label)),
@@ -120,4 +132,61 @@ List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
     default:
       return [];
   }
+}
+
+/// Revisions a file row refers to in the current view: (this version, previous version).
+/// `this` is null for the working tree; `previous` is null when there is none.
+(String?, String?) fileRevisions(RepoController c) {
+  if (c.comparing) {
+    final (from, to) = c.compareRange;
+    return (to, from);
+  }
+  if (c.selectedId == workTreeId) return (null, c.state.headHash.isEmpty ? null : 'HEAD');
+  final commit = c.selectedCommit;
+  return (commit?.hash, commit?.parents.firstOrNull);
+}
+
+List<MenuAction> fileMenu(RepoActions a, RepoController c, FileChange f) {
+  final (thisRev, prevRev) = fileRevisions(c);
+  final isWT = thisRev == null;
+  final deleted = f.kind == ChangeKind.deleted;
+  final added = f.kind == ChangeKind.added || f.kind == ChangeKind.untracked;
+  final conflicted = f.kind == ChangeKind.conflicted;
+  final prevPath = f.oldPath ?? f.path;
+  return [
+    if (conflicted) ...[
+      MenuAction('Open merge tool', icon: Icons.merge_type, onTap: () => a.mergeTool(f)),
+      MenuAction('Resolve using mine', icon: Icons.person_outline, onTap: () => a.resolveWith(f, ours: true)),
+      MenuAction('Resolve using theirs', icon: Icons.people_outline, onTap: () => a.resolveWith(f, ours: false)),
+      MenuAction('Mark as resolved', icon: Icons.check_circle_outline, onTap: () => a.markResolved([f])),
+      const MenuAction.divider(),
+    ],
+    MenuAction('Show history of this file', icon: Icons.history, onTap: () => c.showHistory(f.path)),
+    MenuAction('Show history (follow renames)', icon: Icons.drive_file_rename_outline, onTap: () => c.showHistory(f.path, follow: true)),
+    MenuAction('Blame', icon: Icons.person_search_outlined, onTap: deleted || f.kind == ChangeKind.untracked ? null : () => a.blame(thisRev, f.path)),
+    const MenuAction.divider(),
+    if (isWT)
+      MenuAction('Open file', icon: Icons.open_in_new, onTap: deleted ? null : () => a.openWorkingFile(f.path))
+    else
+      MenuAction('Open this version', icon: Icons.open_in_new, onTap: deleted ? null : () => a.openRevision(thisRev, f.path)),
+    MenuAction(
+      'Open previous version',
+      icon: Icons.restore_page_outlined,
+      onTap: added || prevRev == null ? null : () => a.openRevision(prevRev, prevPath),
+    ),
+    if (!isWT) MenuAction('Save this version as…', icon: Icons.save_alt, onTap: deleted ? null : () => a.saveRevision(thisRev, f.path)),
+    if (isWT) MenuAction('Open containing folder', icon: Icons.folder_open, onTap: () => a.openContainingFolder(f.path)),
+    MenuAction(
+      'Copy path',
+      icon: Icons.content_copy,
+      onTap: () {
+        Clipboard.setData(ClipboardData(text: f.path));
+        c.onMessage?.call('Copied path');
+      },
+    ),
+    if (isWT && c.selectedId == workTreeId && !c.comparing) ...[
+      const MenuAction.divider(),
+      MenuAction('Discard changes…', icon: Icons.undo, danger: true, onTap: () => a.discard([f])),
+    ],
+  ];
 }

@@ -12,6 +12,17 @@ const workTreeId = '__worktree__';
 
 enum LogScope { current, all, chosen }
 
+enum SearchField {
+  message('Message'),
+  author('Author'),
+  hash('Hash'),
+  refs('Branches & tags'),
+  paths('Changed paths');
+
+  final String label;
+  const SearchField(this.label);
+}
+
 class RepoController extends ChangeNotifier {
   final GitRepository repo;
   RepoController(this.repo);
@@ -41,6 +52,24 @@ class RepoController extends ChangeNotifier {
   void Function()? onViewChanged;
   int limit = 2000;
   String filter = '';
+
+  // Search options
+  Set<SearchField> searchFields = {...SearchField.values};
+  bool searchRegex = false;
+  bool searchCase = false;
+  DateTime? dateFrom;
+  DateTime? dateTo; // inclusive (whole day)
+  Set<String> pathHits = {}; // commits touching a path matching [filter]
+  bool pathSearching = false;
+  String? filterError;
+  Timer? _pathSearch;
+
+  // File history ("Show log" of one path)
+  String? pathFilter;
+  bool followRenames = false;
+
+  // Comparing the selection with a second commit (or the working tree)
+  String? compareId;
   bool loading = false;
   bool hasMore = false;
   String? busy; // label of a running operation
@@ -62,11 +91,54 @@ class RepoController extends ChangeNotifier {
 
   Commit? get selectedCommit => selectedId == null || selectedId == workTreeId ? null : commits.where((c) => c.hash == selectedId).firstOrNull;
 
-  bool get showWorkTree => workingChanges.isNotEmpty && filter.isEmpty;
+  bool get hasClientFilter => filter.isNotEmpty || dateFrom != null || dateTo != null;
+
+  bool get showWorkTree => workingChanges.isNotEmpty && !hasClientFilter && pathFilter == null;
+
+  bool get searchOptionsChanged =>
+      searchFields.length != SearchField.values.length || searchRegex || searchCase || dateFrom != null || dateTo != null;
+
+  bool get comparing => compareId != null && selectedId != null;
+
+  /// (older, newer) revisions being compared; newer == null means the working tree.
+  (String, String?) get compareRange {
+    final a = selectedId!, b = compareId!;
+    if (a == workTreeId) return (b, null);
+    if (b == workTreeId) return (a, null);
+    final ia = commits.indexWhere((c) => c.hash == a), ib = commits.indexWhere((c) => c.hash == b);
+    return ia > ib ? (a, b) : (b, a); // later in the list = older
+  }
+
+  bool Function(String)? _textMatcher() {
+    if (filter.isEmpty) return null;
+    if (searchRegex) {
+      try {
+        final re = RegExp(filter, caseSensitive: searchCase);
+        return re.hasMatch;
+      } on FormatException {
+        return (_) => false;
+      }
+    }
+    if (searchCase) return (s) => s.contains(filter);
+    final f = filter.toLowerCase();
+    return (s) => s.toLowerCase().contains(f);
+  }
+
+  bool _matches(Commit c, bool Function(String)? m) {
+    if (dateFrom != null && c.authorDate.isBefore(dateFrom!)) return false;
+    if (dateTo != null && !c.authorDate.isBefore(dateTo!.add(const Duration(days: 1)))) return false;
+    if (m == null) return true;
+    final fields = searchFields;
+    return (fields.contains(SearchField.message) && (m(c.subject) || m(c.body))) ||
+        (fields.contains(SearchField.author) && (m(c.authorName) || m(c.authorEmail) || m(c.committerName))) ||
+        (fields.contains(SearchField.hash) && c.hash.startsWith(filter.toLowerCase())) ||
+        (fields.contains(SearchField.refs) && (refsByHash[c.hash]?.any((r) => m(r.name)) ?? false)) ||
+        (fields.contains(SearchField.paths) && pathHits.contains(c.hash));
+  }
 
   /// Rows the commit list should show, in order. `null` commit = working tree row.
   List<({Commit? commit, GraphRow? row})> get visible {
-    if (filter.isEmpty) {
+    if (!hasClientFilter) {
       final out = <({Commit? commit, GraphRow? row})>[];
       final offset = showWorkTree ? 1 : 0;
       if (showWorkTree) out.add((commit: null, row: rows.isNotEmpty ? rows[0] : null));
@@ -75,16 +147,10 @@ class RepoController extends ChangeNotifier {
       }
       return out;
     }
-    final f = filter.toLowerCase();
+    final m = _textMatcher();
     return [
       for (final c in commits)
-        if (c.subject.toLowerCase().contains(f) ||
-            c.body.toLowerCase().contains(f) ||
-            c.authorName.toLowerCase().contains(f) ||
-            c.authorEmail.toLowerCase().contains(f) ||
-            c.hash.startsWith(f) ||
-            (refsByHash[c.hash]?.any((r) => r.name.toLowerCase().contains(f)) ?? false))
-          (commit: c, row: null),
+        if (_matches(c, m)) (commit: c, row: null),
     ];
   }
 
@@ -116,6 +182,7 @@ class RepoController extends ChangeNotifier {
     _disposed = true;
     _watch?.cancel();
     _debounce?.cancel();
+    _pathSearch?.cancel();
     super.dispose();
   }
 
@@ -133,7 +200,15 @@ class RepoController extends ChangeNotifier {
         repo.refs(),
         repo.stashes(),
         repo.status(),
-        repo.log(revs: _revs(), limit: limit + 1, firstParent: firstParent, noMerges: noMerges, simplifyByDecoration: compressed),
+        repo.log(
+          revs: _revs(),
+          limit: limit + 1,
+          firstParent: firstParent,
+          noMerges: noMerges,
+          simplifyByDecoration: compressed,
+          path: pathFilter,
+          follow: followRenames,
+        ),
         repo.remotes(),
       ]);
       state = results[0] as RepoState;
@@ -158,7 +233,7 @@ class RepoController extends ChangeNotifier {
       }
 
       final graphInput = [
-        if (workingChanges.isNotEmpty && state.headHash.isNotEmpty)
+        if (pathFilter == null && workingChanges.isNotEmpty && state.headHash.isNotEmpty)
           Commit(
             hash: workTreeId,
             parents: [state.headHash],
@@ -170,7 +245,7 @@ class RepoController extends ChangeNotifier {
             subject: '',
             body: '',
           )
-        else if (workingChanges.isNotEmpty)
+        else if (pathFilter == null && workingChanges.isNotEmpty)
           Commit(
             hash: workTreeId,
             parents: const [],
@@ -187,11 +262,13 @@ class RepoController extends ChangeNotifier {
       rows = computeGraph(graphInput);
 
       // Keep the selection if possible.
-      final stillThere = selectedId != null && ((selectedId == workTreeId && workingChanges.isNotEmpty) || commits.any((c) => c.hash == selectedId));
+      final stillThere = selectedId != null && ((selectedId == workTreeId && showWorkTree) || commits.any((c) => c.hash == selectedId));
+      if (compareId != null && compareId != workTreeId && !commits.any((c) => c.hash == compareId)) compareId = null;
       if (selectHead || !stillThere) {
-        if (workingChanges.isNotEmpty) {
+        compareId = null;
+        if (showWorkTree) {
           await select(workTreeId);
-        } else if (state.headHash.isNotEmpty) {
+        } else if (state.headHash.isNotEmpty && commits.any((c) => c.hash == state.headHash)) {
           await select(state.headHash);
         } else if (commits.isNotEmpty) {
           await select(commits.first.hash);
@@ -199,7 +276,7 @@ class RepoController extends ChangeNotifier {
           await select(null);
         }
       } else {
-        await select(selectedId, keepFile: true);
+        await select(selectedId, keepFile: true, keepCompare: true);
       }
     } on GitException catch (e) {
       onMessage?.call(e.message, isError: true);
@@ -212,7 +289,7 @@ class RepoController extends ChangeNotifier {
   bool get allBranches => scope == LogScope.all;
 
   /// The graph only makes sense when every listed commit's parents are walked.
-  bool get showGraph => filter.isEmpty && !noMerges;
+  bool get showGraph => !hasClientFilter && !noMerges;
 
   List<String> _revs() {
     switch (scope) {
@@ -279,7 +356,66 @@ class RepoController extends ChangeNotifier {
 
   void setFilter(String v) {
     filter = v;
+    _validateRegex();
+    _schedulePathSearch();
     _notify();
+  }
+
+  void updateSearch(void Function() change) {
+    change();
+    _validateRegex();
+    _schedulePathSearch();
+    _notify();
+  }
+
+  void _validateRegex() {
+    filterError = null;
+    if (searchRegex && filter.isNotEmpty) {
+      try {
+        RegExp(filter);
+      } on FormatException catch (e) {
+        filterError = e.message;
+      }
+    }
+  }
+
+  /// Changed-path search needs git; it runs shortly after typing stops.
+  void _schedulePathSearch() {
+    _pathSearch?.cancel();
+    pathHits = {};
+    if (filter.isEmpty || !searchFields.contains(SearchField.paths)) {
+      pathSearching = false;
+      return;
+    }
+    pathSearching = true;
+    final query = filter;
+    _pathSearch = Timer(const Duration(milliseconds: 350), () async {
+      final hits = await repo.hashesTouchingPath(_revs(), query);
+      if (_disposed || query != filter) return;
+      pathHits = hits;
+      pathSearching = false;
+      _notify();
+    });
+  }
+
+  /// Shows only the history of [path] (null clears it), like TortoiseGit's "Show log" on a file.
+  void showHistory(String? path, {bool follow = false}) {
+    pathFilter = path;
+    followRenames = follow;
+    compareId = null;
+    refresh();
+  }
+
+  /// Compares the current selection with [id] (a commit hash or [workTreeId]). Null stops comparing.
+  Future<void> setCompare(String? id) async {
+    compareId = id == selectedId ? null : id;
+    await select(selectedId, keepFile: true, keepCompare: true);
+  }
+
+  /// Selects [hash] and compares it against the working tree.
+  Future<void> compareWithWorkTree(String hash) async {
+    selectedId = hash;
+    await setCompare(workTreeId);
   }
 
   void loadMore() {
@@ -287,10 +423,11 @@ class RepoController extends ChangeNotifier {
     refresh();
   }
 
-  Future<void> select(String? id, {bool keepFile = false}) async {
+  Future<void> select(String? id, {bool keepFile = false, bool keepCompare = false}) async {
     final token = ++_selToken;
     final prevFile = selectedFile;
     selectedId = id;
+    if (!keepCompare) compareId = null;
     if (!keepFile) {
       files = [];
       selectedFile = null;
@@ -302,6 +439,9 @@ class RepoController extends ChangeNotifier {
       List<FileChange> f;
       if (id == null) {
         f = [];
+      } else if (comparing) {
+        final (from, to) = compareRange;
+        f = await repo.diffFiles(from, to);
       } else if (id == workTreeId) {
         f = workingChanges;
       } else {
@@ -313,6 +453,8 @@ class RepoController extends ChangeNotifier {
       filesLoading = false;
       FileChange? next;
       if (keepFile && prevFile != null) next = f.where((x) => x.path == prevFile.path).firstOrNull;
+      final pf = pathFilter;
+      if (pf != null) next ??= f.where((x) => x.path == pf || x.oldPath == pf || x.path.startsWith('$pf/')).firstOrNull;
       next ??= f.firstOrNull;
       await selectFile(next);
     } on GitException catch (e) {
@@ -336,7 +478,15 @@ class RepoController extends ChangeNotifier {
     _notify();
     try {
       final ctx = wholeFile ? 100000 : 3;
-      final d = selectedId == workTreeId ? await repo.workingFileDiff(f, context: ctx) : await repo.commitFileDiff(selectedCommit!, f, context: ctx);
+      final FileDiff d;
+      if (comparing) {
+        final (from, to) = compareRange;
+        d = await repo.diffFile(from, to, f, context: ctx);
+      } else if (selectedId == workTreeId) {
+        d = await repo.workingFileDiff(f, context: ctx);
+      } else {
+        d = await repo.commitFileDiff(selectedCommit!, f, context: ctx);
+      }
       if (token != _diffToken) return;
       diff = d;
     } on GitException catch (e) {
@@ -388,6 +538,7 @@ class RepoController extends ChangeNotifier {
       return false;
     }
     if (filter.isNotEmpty) filter = '';
+    dateFrom = dateTo = null;
     select(hash);
     reveal.value = null;
     reveal.value = hash;

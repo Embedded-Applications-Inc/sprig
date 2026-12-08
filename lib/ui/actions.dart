@@ -1,9 +1,17 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../git/models.dart';
+import '../git/repository.dart';
 import '../repo_controller.dart';
+import 'package:path/path.dart' as p;
+
+import 'blame_view.dart';
 import 'dialogs.dart';
+import 'reflog_dialog.dart';
 
 /// User-facing git actions: each asks for confirmation/input where needed and
 /// then runs through the controller so errors are reported and the view refreshes.
@@ -148,10 +156,132 @@ class RepoActions {
     await c.runOp('Reverting', () => c.repo.revert(commit.hash, isMerge: commit.isMerge), success: 'Reverted ${commit.shortHash}');
   }
 
-  Future<void> reset(Commit commit) async {
-    final mode = await askResetMode(context, commit.shortHash);
+  Future<void> reset(Commit commit) => resetTo(commit.hash);
+
+  Future<void> resetTo(String hash) async {
+    final short = hash.substring(0, 7);
+    final mode = await askResetMode(context, short);
     if (mode == null) return;
-    await c.runOp('Resetting', () => c.repo.reset(commit.hash, mode), success: 'Reset ($mode) to ${commit.shortHash}');
+    await c.runOp('Resetting', () => c.repo.reset(hash, mode), success: 'Reset ($mode) to $short');
+  }
+
+  Future<void> checkoutDetached(String hash) async {
+    if (!await confirm(context, 'Detached HEAD', 'Check out ${hash.substring(0, 7)} without a branch ("detached HEAD")?', action: 'Checkout')) return;
+    await c.runOp('Checking out', () => c.repo.checkout(hash));
+  }
+
+  // ------------------------------------------------------------ files at revisions
+
+  /// Opens a file with the system's default application.
+  static Future<void> launch(String path) async {
+    if (Platform.isWindows) {
+      await Process.start('explorer', [path], mode: ProcessStartMode.detached);
+    } else if (Platform.isMacOS) {
+      await Process.start('open', [path], mode: ProcessStartMode.detached);
+    } else {
+      await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+    }
+  }
+
+  /// Writes [path] as it was at [rev] to a temp file and opens it.
+  Future<void> openRevision(String rev, String path) async {
+    try {
+      final bytes = await c.repo.showFile(rev, path);
+      final short = rev.length > 7 && RegExp(r'^[0-9a-f]+$').hasMatch(rev) ? rev.substring(0, 7) : rev.replaceAll(RegExp(r'[^\w.-]'), '_');
+      final dir = Directory(p.join(Directory.systemTemp.path, 'sprig', c.repo.name, short));
+      await dir.create(recursive: true);
+      // Keep the extension so the right application opens it.
+      final base = p.basenameWithoutExtension(path);
+      final file = File(p.join(dir.path, '$base@$short${p.extension(path)}'));
+      await file.writeAsBytes(bytes);
+      await launch(file.path);
+    } on GitException catch (e) {
+      c.onMessage?.call(e.message, isError: true);
+    } catch (e) {
+      c.onMessage?.call('Could not open: $e', isError: true);
+    }
+  }
+
+  Future<void> saveRevision(String rev, String path) async {
+    try {
+      final bytes = await c.repo.showFile(rev, path);
+      final loc = await getSaveLocation(suggestedName: p.basename(path), confirmButtonText: 'Save');
+      if (loc == null) return;
+      await File(loc.path).writeAsBytes(bytes);
+      c.onMessage?.call('Saved ${p.basename(loc.path)}');
+    } on GitException catch (e) {
+      c.onMessage?.call(e.message, isError: true);
+    }
+  }
+
+  Future<void> openWorkingFile(String path) => launch(p.join(c.repo.path, path));
+
+  Future<void> openContainingFolder(String path) => launch(p.dirname(p.join(c.repo.path, path)));
+
+  Future<void> blame(String? rev, String path) => BlameView.show(context, c, rev, path);
+
+  Future<void> reflog() => ReflogDialog.show(context, c, this);
+
+  // ------------------------------------------------------------ conflicts
+
+  Future<void> resolveWith(FileChange f, {required bool ours}) async {
+    final side = ours ? 'your version (ours)' : 'their version (theirs)';
+    if (!await confirm(
+      context,
+      'Resolve conflict',
+      'Resolve "${f.path}" by taking $side? Changes from the other side are discarded.',
+      action: 'Resolve',
+    )) {
+      return;
+    }
+    await c.runOp('Resolving', () => c.repo.resolveWith(f.path, ours: ours), success: 'Resolved ${f.fileName}');
+  }
+
+  Future<void> markResolved(List<FileChange> files) async {
+    final marked = <String>[];
+    for (final f in files) {
+      final text = await File(p.join(c.repo.path, f.path)).readAsString().catchError((_) => '');
+      if (text.contains('<<<<<<< ') && text.contains('>>>>>>> ')) marked.add(f.fileName);
+    }
+    if (marked.isNotEmpty &&
+        context.mounted &&
+        !await confirm(
+          context,
+          'Conflict markers remain',
+          '${marked.join(', ')} still contain <<<<<<< / >>>>>>> markers. Mark as resolved anyway?',
+          action: 'Mark resolved',
+          danger: true,
+        )) {
+      return;
+    }
+    await c.runOp('Marking resolved', () => c.repo.markResolved(files.map((f) => f.path).toList()), success: 'Marked as resolved');
+  }
+
+  Future<void> mergeTool(FileChange f) async {
+    final tool = await c.repo.mergeTool();
+    if (!context.mounted) return;
+    if (tool == null) {
+      c.onMessage?.call(
+        'No merge tool found. Install Meld or KDiff3 (or TortoiseGitMerge on Windows), or set one with: git config --global merge.tool <name>. '
+        'Opening the file in your editor instead.',
+        isError: true,
+      );
+      await openWorkingFile(f.path);
+      return;
+    }
+    await runWithProgress(context, 'Merge ${f.fileName} ($tool)', (l) => c.repo.runMergeTool(tool, f.path, l));
+    await c.refresh();
+  }
+
+  Future<void> continueOperation() async {
+    final op = c.state.operation;
+    if (op == null) return;
+    if (c.workingChanges.any((f) => f.kind == ChangeKind.conflicted)) {
+      c.onMessage?.call('Resolve all conflicted files first', isError: true);
+      return;
+    }
+    if (op == 'MERGING') return commit();
+    await c.runOp('Continuing ${op.toLowerCase()}', () => c.repo.continueOperation(op), success: 'Continued');
   }
 
   Future<void> commit() async {
