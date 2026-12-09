@@ -42,15 +42,24 @@ static void my_application_activate(GApplication* application) {
     }
   }
 #endif
+  // The version comes from pubspec.yaml via CMake (linux/runner/CMakeLists.txt).
+  // scripts/package_linux.sh sets the build number to the commits since the
+  // last release tag, shown as "+N" so builds between releases can be told apart.
+  g_autofree gchar* title =
+      FLUTTER_VERSION_BUILD > 0
+          ? g_strdup_printf("Sprig %d.%d.%d+%d", FLUTTER_VERSION_MAJOR, FLUTTER_VERSION_MINOR, FLUTTER_VERSION_PATCH,
+                            FLUTTER_VERSION_BUILD)
+          : g_strdup_printf("Sprig %d.%d.%d", FLUTTER_VERSION_MAJOR, FLUTTER_VERSION_MINOR, FLUTTER_VERSION_PATCH);
+
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "Sprig");
+    gtk_header_bar_set_title(header_bar, title);
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
-  } else {
-    gtk_window_set_title(window, "Sprig");
   }
+  // Also name the window itself (Alt+Tab, dock, window list).
+  gtk_window_set_title(window, title);
 
   gtk_window_set_default_size(window, 1440, 900);
 

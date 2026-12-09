@@ -8,7 +8,13 @@ VERSION=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')
 NAME="sprig-${VERSION}-linux-x64"
 OUT="dist/${NAME}"
 
-flutter build linux --release --suppress-analytics
+# Build number = commits since the last v* release tag (0 on the tag itself), so
+# builds between releases are told apart in the title bar. Matches package_windows.ps1.
+DESCRIBE=$(git describe --tags --long --match 'v[0-9]*' --always)
+if [[ "$DESCRIBE" =~ -([0-9]+)-g[0-9a-f]+$ ]]; then BUILD="${BASH_REMATCH[1]}"; else BUILD=$(git rev-list --count HEAD); fi
+echo "Build number $BUILD ($DESCRIBE)"
+
+flutter build linux --release --build-number "$BUILD" --suppress-analytics
 
 rm -rf "$OUT" "dist/${NAME}.tar.gz"
 mkdir -p "$OUT"
