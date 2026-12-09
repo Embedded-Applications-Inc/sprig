@@ -53,7 +53,11 @@ class _SidebarState extends State<Sidebar> {
     final tags = c.refs.where((r) => r.kind == RefKind.tag && _match(r.name)).toList().reversed.toList();
     final stashes = c.stashes.where((s) => _match(s.message)).toList();
 
-    final byRemote = <String, List<GitRef>>{};
+    // Configured remotes show even before they have branches (e.g. just added).
+    final byRemote = <String, List<GitRef>>{
+      for (final n in c.remotes)
+        if (_match(n)) n: [],
+    };
     for (final r in remotes) {
       final i = r.name.indexOf('/');
       (byRemote[i < 0 ? r.name : r.name.substring(0, i)] ??= []).add(r);
@@ -61,13 +65,19 @@ class _SidebarState extends State<Sidebar> {
 
     final children = <Widget>[
       _section('Branches', Icons.call_split, locals.length, [for (final r in locals) _refTile(context, actions, r, r.name, indent: 0)]),
-      _section('Remotes', Icons.cloud_outlined, remotes.length, [
-        for (final e in byRemote.entries) ...[
-          _remoteHeader(e.key, e.value.length),
-          if (!_isCollapsed('remote:${e.key}'))
-            for (final r in e.value) _refTile(context, actions, r, r.name.substring(e.key.length + 1), indent: 1),
+      _section(
+        'Remotes',
+        Icons.cloud_outlined,
+        remotes.length,
+        action: ('Manage remotes', Icons.settings_outlined, actions.manageRemotes),
+        [
+          for (final e in byRemote.entries) ...[
+            _remoteHeader(actions, e.key, e.value.length),
+            if (!_isCollapsed('remote:${e.key}'))
+              for (final r in e.value) _refTile(context, actions, r, r.name.substring(e.key.length + 1), indent: 1),
+          ],
         ],
-      ]),
+      ),
       _section('Tags', Icons.sell_outlined, tags.length, [for (final r in tags) _refTile(context, actions, r, r.name, indent: 0)]),
       _section('Stashes', Icons.inventory_2_outlined, stashes.length, [
         for (final s in stashes)
@@ -111,7 +121,7 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
-  Widget _section(String title, IconData icon, int count, List<Widget> items) {
+  Widget _section(String title, IconData icon, int count, List<Widget> items, {(String, IconData, VoidCallback)? action}) {
     final scheme = Theme.of(context).colorScheme;
     final collapsed = _isCollapsed(title);
     return Column(
@@ -130,6 +140,19 @@ class _SidebarState extends State<Sidebar> {
                   style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w700, color: scheme.outline),
                 ),
                 const Spacer(),
+                if (action != null)
+                  Tooltip(
+                    message: action.$1,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(4),
+                      onTap: action.$3,
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(action.$2, size: 15, color: scheme.outline),
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 6),
                 Text('$count', style: TextStyle(fontSize: 11.5, color: scheme.outline)),
               ],
             ),
@@ -182,13 +205,29 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
-  /// Header for one remote inside the Remotes section; click to collapse its branches.
-  Widget _remoteHeader(String remote, int count) {
+  /// Header for one remote inside the Remotes section; click to collapse its
+  /// branches, right-click to fetch, edit or remove it.
+  Widget _remoteHeader(RepoActions actions, String remote, int count) {
     final scheme = Theme.of(context).colorScheme;
     final key = 'remote:$remote';
     final style = TextStyle(fontSize: 12.5, color: scheme.outline, fontWeight: FontWeight.w600);
     return InkWell(
       onTap: () => _toggle(_collapsed, key),
+      onSecondaryTapUp: (d) => showActionMenu(context, d.globalPosition, [
+        MenuAction('Fetch $remote', icon: Icons.sync, onTap: () => actions.fetchRemote(remote)),
+        MenuAction('Edit remote…', icon: Icons.edit_outlined, onTap: () => actions.editRemoteNamed(remote)),
+        MenuAction('Manage remotes…', icon: Icons.settings_outlined, onTap: actions.manageRemotes),
+        const MenuAction.divider(),
+        MenuAction(
+          'Remove remote…',
+          icon: Icons.delete_outline,
+          danger: true,
+          onTap: () async {
+            final r = (await c.repo.remoteList()).where((r) => r.name == remote).firstOrNull;
+            if (r != null) await actions.removeRemote(r);
+          },
+        ),
+      ]),
       child: SizedBox(
         height: _rowHeight,
         child: Row(

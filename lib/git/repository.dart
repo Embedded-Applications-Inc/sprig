@@ -327,6 +327,81 @@ class GitRepository {
 
   Future<List<String>> remotes() async => const LineSplitter().convert(await run(['remote'])).where((s) => s.isNotEmpty).toList();
 
+  /// The configured remotes with their fetch and push URLs, in `git remote` order.
+  Future<List<RemoteInfo>> remoteList() async {
+    final names = await remotes();
+    final out = await run(['config', '-z', '--get-regexp', r'^remote\..*\.(url|pushurl)$'], okCodes: {0, 1});
+    return parseRemoteConfig(names, out);
+  }
+
+  /// Parses `git config -z --get-regexp` output (`key\nvalue\0` records) into
+  /// [RemoteInfo]s for [names]. Remote names may contain dots, so the name is
+  /// everything between the first and the last dot of the key.
+  static List<RemoteInfo> parseRemoteConfig(List<String> names, String out) {
+    final urls = <String, String>{};
+    final pushUrls = <String, String>{};
+    for (final rec in out.split('\x00')) {
+      final nl = rec.indexOf('\n');
+      if (nl < 0) continue;
+      final key = rec.substring(0, nl);
+      final value = rec.substring(nl + 1);
+      final last = key.lastIndexOf('.');
+      if (!key.startsWith('remote.') || last <= 7) continue;
+      final name = key.substring(7, last);
+      switch (key.substring(last + 1).toLowerCase()) {
+        case 'url':
+          urls.putIfAbsent(name, () => value);
+        case 'pushurl':
+          pushUrls.putIfAbsent(name, () => value);
+      }
+    }
+    return [for (final n in names) RemoteInfo(name: n, url: urls[n] ?? '', pushUrl: pushUrls[n])];
+  }
+
+  /// Adds remote [name] at [url], pushing to [pushUrl] instead when given.
+  Future<void> addRemote(String name, String url, {String? pushUrl}) async {
+    await run(['remote', 'add', '--', name, url]);
+    if (pushUrl != null && pushUrl.isNotEmpty && pushUrl != url) {
+      await run(['config', '--replace-all', 'remote.$name.pushurl', pushUrl]);
+    }
+  }
+
+  /// Changes remote [name]: renames it to [newName] (moving its remote-tracking
+  /// branches and the upstreams that point at them), sets its fetch [url], and
+  /// sets or clears its separate [pushUrl] (null or the same as [url] clears it).
+  Future<void> updateRemote(String name, {String? newName, required String url, String? pushUrl}) async {
+    var n = name;
+    if (newName != null && newName != name) {
+      await run(['remote', 'rename', '--', name, newName]);
+      n = newName;
+    }
+    await run(['remote', 'set-url', '--', n, url]);
+    if (pushUrl == null || pushUrl.isEmpty || pushUrl == url) {
+      await run(['config', '--unset-all', 'remote.$n.pushurl'], okCodes: {0, 5});
+    } else {
+      await run(['config', '--replace-all', 'remote.$n.pushurl', pushUrl]);
+    }
+  }
+
+  /// Removes remote [name] and its remote-tracking branches. Nothing on the server changes.
+  Future<void> removeRemote(String name) => run(['remote', 'remove', '--', name]);
+
+  /// Why [name] can't be used as a new remote name, or null if it can.
+  static String? remoteNameProblem(String name, Iterable<String> taken) {
+    if (name.isEmpty) return 'Enter a name';
+    if (taken.contains(name)) return '"$name" already exists';
+    if (name.startsWith('-') ||
+        name.startsWith('.') ||
+        name.endsWith('.') ||
+        name.endsWith('.lock') ||
+        name.contains('..') ||
+        name.contains('@{') ||
+        RegExp(r'[\s~^:?*\[\\/\x00-\x1f\x7f]').hasMatch(name)) {
+      return 'Not a valid remote name';
+    }
+    return null;
+  }
+
   /// Files changed by [commit] (against its first parent; root commits against the empty tree).
   Future<List<FileChange>> commitFiles(Commit commit) async {
     final range = commit.parents.isEmpty ? ['--root', commit.hash] : [commit.parents.first, commit.hash];
@@ -823,6 +898,8 @@ class GitRepository {
   Future<void> stashDrop(StashEntry s) => run(['stash', 'drop', s.ref]);
 
   Future<int> fetch(void Function(String) onLine) => stream(['fetch', '--all', '--prune', '--progress'], onLine);
+
+  Future<int> fetchRemote(String remote, void Function(String) onLine) => stream(['fetch', '--prune', '--progress', '--', remote], onLine);
 
   Future<int> pull(void Function(String) onLine, {bool rebase = false}) =>
       stream(['pull', '--progress', rebase ? '--rebase' : '--no-rebase'], onLine);

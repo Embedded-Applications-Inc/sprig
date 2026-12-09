@@ -187,3 +187,12 @@ class ReflogEntry {
   final String subject;
   const ReflogEntry({required this.hash, required this.selector, required this.action, required this.date, required this.subject});
 }
+
+/// A configured remote and its URLs as written in the config (before any
+/// `insteadOf` rewriting). [pushUrl] is null when pushes go to [url].
+class RemoteInfo {
+  final String name;
+  final String url;
+  final String? pushUrl;
+  const RemoteInfo({required this.name, required this.url, this.pushUrl});
+}

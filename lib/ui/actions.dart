@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'blame_view.dart';
 import 'dialogs.dart';
 import 'reflog_dialog.dart';
+import 'remotes_dialog.dart';
 
 /// User-facing git actions: each asks for confirmation/input where needed and
 /// then runs through the controller so errors are reported and the view refreshes.
@@ -344,7 +345,11 @@ class RepoActions {
   }
 
   Future<void> fetch() async {
-    if (c.remotes.isEmpty) return c.onMessage?.call('This repository has no remotes', isError: true);
+    // Adding a remote fetches it (unless unticked), so there's nothing more to do.
+    if (c.remotes.isEmpty) {
+      await addRemote(hint: 'This repository has no remotes yet. Add one to fetch from.');
+      return;
+    }
     await runWithProgress(context, 'Fetch', c.repo.fetch);
     await c.refresh();
   }
@@ -364,7 +369,8 @@ class RepoActions {
     if (!context.mounted) return;
     final b = c.currentBranchRef;
     if (b == null) return c.onMessage?.call('Not on a branch — nothing to push', isError: true);
-    if (c.remotes.isEmpty) return c.onMessage?.call('This repository has no remotes', isError: true);
+    if (c.remotes.isEmpty && !await addRemote(hint: 'This repository has no remotes yet. Add one to push "${b.name}" to.')) return;
+    if (!context.mounted) return;
     String? setUpstream;
     if (b.upstream == null) {
       final remote = c.remotes.contains('origin') ? 'origin' : c.remotes.first;
@@ -390,10 +396,74 @@ class RepoActions {
   }
 
   Future<void> pushTag(GitRef tag) async {
-    if (c.remotes.isEmpty) return c.onMessage?.call('This repository has no remotes', isError: true);
+    if (c.remotes.isEmpty && !await addRemote(hint: 'This repository has no remotes yet. Add one to push "${tag.name}" to.')) return;
+    if (!context.mounted || c.remotes.isEmpty) return;
     final remote = c.remotes.contains('origin') ? 'origin' : c.remotes.first;
     await runWithProgress(context, 'Push tag ${tag.name}', (l) => c.repo.pushTag(tag.name, remote, l));
     await c.refresh();
+  }
+
+  /// Opens the list of remotes, where they can be added, edited, fetched and removed.
+  Future<void> manageRemotes() => showDialog<void>(
+    context: context,
+    builder: (_) => RemotesDialog(
+      load: c.repo.remoteList,
+      onAdd: () async {
+        await addRemote();
+      },
+      onEdit: editRemote,
+      onFetch: (r) => fetchRemote(r.name),
+      onRemove: removeRemote,
+    ),
+  );
+
+  /// Asks for a new remote and adds it, fetching it if asked. Returns true if one was added.
+  Future<bool> addRemote({String? hint}) async {
+    final e = await showRemoteEditor(context, taken: c.remotes, hint: hint);
+    if (e == null || !context.mounted) return false;
+    if (!await c.runOp('Adding remote ${e.name}', () => c.repo.addRemote(e.name, e.url, pushUrl: e.pushUrl), success: 'Added remote ${e.name}')) {
+      return false;
+    }
+    if (e.fetch && context.mounted) await fetchRemote(e.name);
+    return true;
+  }
+
+  Future<void> editRemote(RemoteInfo r) async {
+    final e = await showRemoteEditor(context, existing: r, taken: c.remotes);
+    if (e == null || !context.mounted) return;
+    if (e.name == r.name && e.url == r.url && e.pushUrl == r.pushUrl) return;
+    await c.runOp(
+      'Updating remote ${r.name}',
+      () => c.repo.updateRemote(r.name, newName: e.name, url: e.url, pushUrl: e.pushUrl),
+      success: e.name == r.name ? 'Updated remote ${r.name}' : 'Renamed remote ${r.name} to ${e.name}',
+    );
+  }
+
+  /// Edits the remote called [name] (e.g. from the sidebar, which only knows names).
+  Future<void> editRemoteNamed(String name) async {
+    final r = (await c.repo.remoteList()).where((r) => r.name == name).firstOrNull;
+    if (!context.mounted) return;
+    if (r == null) return c.onMessage?.call('"$name" isn\'t a configured remote — only its branches are left', isError: true);
+    await editRemote(r);
+  }
+
+  Future<void> fetchRemote(String name) async {
+    await runWithProgress(context, 'Fetch $name', (l) => c.repo.fetchRemote(name, l));
+    await c.refresh();
+  }
+
+  Future<void> removeRemote(RemoteInfo r) async {
+    final branches = c.refs.where((x) => x.kind == RefKind.remoteBranch && x.name.startsWith('${r.name}/')).length;
+    final tracking = c.refs
+        .where((x) => x.kind == RefKind.localBranch && (x.upstream?.startsWith('${r.name}/') ?? false))
+        .map((x) => x.name)
+        .toList();
+    String plural(int n, String w) => '$n $w${n == 1 ? '' : 'es'}';
+    final msg = StringBuffer('Remove remote "${r.name}"? Nothing on the server changes.');
+    if (branches > 0) msg.write('\n\nIts ${plural(branches, 'remote-tracking branch')} will be deleted from this repository.');
+    if (tracking.isNotEmpty) msg.write('\n\n${tracking.join(', ')} will stop tracking it.');
+    if (!await confirm(context, 'Remove remote', msg.toString(), action: 'Remove', danger: true)) return;
+    await c.runOp('Removing remote ${r.name}', () => c.repo.removeRemote(r.name), success: 'Removed remote ${r.name}');
   }
 
   Future<void> stash() async {
