@@ -10,7 +10,7 @@
   "remoteDeployPath": "",
   "deployName": { "includeTag": true, "includeCommitCount": true, "includeBranch": true, "includeShortSha": true, "includeDate": true },
   "instructions": [
-    "Flutter 3.38+ must be on PATH (on this machine C:\\flutter\\bin, which isn't on PATH by default), plus Visual Studio 2022 with 'Desktop development with C++'.",
+    "Flutter 3.38+ must be on PATH (check with 'flutter --version'; its install folder differs between machines), plus Visual Studio 2022 with 'Desktop development with C++'.",
     "The version comes from 'version:' in pubspec.yaml, not from the tag. Before tagging, check it matches (v0.2.0 needs version: 0.2.0+N); if not, bump it in a commit first, or the zip name and sprig.exe's file version will be wrong.",
     "flutter pub get rewrites the generated plugin files under linux/, macos/ and windows/ with LF line endings, so git shows them modified with no content change; restore them with git checkout.",
     "Only the Windows package is built here; the Linux package (scripts/package_linux.sh) has to be built on Linux.",
