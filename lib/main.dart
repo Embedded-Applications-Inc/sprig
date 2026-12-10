@@ -150,6 +150,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final existing = _tabs.indexWhere((t) => t.repo.path == root);
     if (existing >= 0) {
       setState(() => _active = existing);
+      _touchRecent(root);
       _persist();
       return;
     }
@@ -166,11 +167,39 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _tabs.add(c);
       _active = _tabs.length - 1;
     });
-    final recent = [root, ..._recent.where((r) => r != root)].take(15).toList();
-    widget.prefs.setStringList('recent', recent);
+    _touchRecent(root);
     _persist();
     await c.init();
   }
+
+  /// Moves [root] to the top of the recently viewed list (opening a repo or switching to its tab).
+  void _touchRecent(String root) {
+    final recent = [root, ..._recent.where((r) => r != root)].take(15).toList();
+    widget.prefs.setStringList('recent', recent);
+  }
+
+  /// Recently viewed repositories, most recent first, for the + menu and the tab line's right-click menu.
+  /// The active tab's repo is left out; repos that are already open switch to their tab.
+  List<MenuAction> _recentMenu() {
+    final current = _active >= 0 ? _tabs[_active].repo.path : null;
+    final items = <MenuAction>[
+      for (final r in _recent.where((r) => r != current))
+        MenuAction(
+          p.basename(r),
+          detail: p.normalize(r),
+          icon: _tabs.any((t) => t.repo.path == r) ? Icons.tab_outlined : Icons.history,
+          // A folder that has since been moved or deleted is shown but can't be opened.
+          onTap: Directory(r).existsSync() ? () => _open(r) : null,
+        ),
+    ];
+    return items.isEmpty ? [const MenuAction('No recently viewed repositories')] : items;
+  }
+
+  List<MenuAction> _newRepoMenu() => [
+    MenuAction('Open repository…', icon: Icons.folder_open, onTap: _pickFolder),
+    MenuAction('Create repository…', icon: Icons.create_new_folder_outlined, onTap: _create),
+    MenuAction('Clone repository…', icon: Icons.cloud_download_outlined, onTap: _clone),
+  ];
 
   void _close(int i) {
     setState(() {
@@ -308,54 +337,54 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Widget _body(ColorScheme scheme) {
     return Column(
       children: [
-        Container(
-          height: 40,
-          color: scheme.surfaceContainer,
-          child: Row(
-            children: [
-              const SizedBox(width: 10),
-              Icon(Icons.account_tree_rounded, size: 20, color: scheme.primary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    _tab(-1, 'Start', Icons.home_outlined),
-                    for (var i = 0; i < _tabs.length; i++) _tab(i, _tabs[i].repo.name, Icons.folder_outlined),
-                    PopupMenuButton<int>(
-                      tooltip: 'Open, create or clone a repository',
-                      icon: const Icon(Icons.add, size: 18),
-                      onSelected: (v) => [_pickFolder, _create, _clone][v](),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 0,
-                          child: ListTile(dense: true, leading: Icon(Icons.folder_open), title: Text('Open repository…')),
+        GestureDetector(
+          // Right-click on the tab line (outside a repo tab) lists recently viewed repositories.
+          onSecondaryTapUp: (d) => showActionMenu(context, d.globalPosition, [..._recentMenu(), const MenuAction.divider(), ..._newRepoMenu()]),
+          child: Container(
+            height: 40,
+            color: scheme.surfaceContainer,
+            child: Row(
+              children: [
+                const SizedBox(width: 10),
+                Icon(Icons.account_tree_rounded, size: 20, color: scheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _tab(-1, 'Start', Icons.home_outlined),
+                      for (var i = 0; i < _tabs.length; i++) _tab(i, _tabs[i].repo.name, Icons.folder_outlined),
+                      Builder(
+                        builder: (context) => IconButton(
+                          tooltip: 'Open, create or clone a repository, or reopen a recent one',
+                          icon: const Icon(Icons.add, size: 18),
+                          onPressed: () {
+                            // Drop the menu down from the button's bottom-left corner.
+                            final box = context.findRenderObject() as RenderBox;
+                            showActionMenu(context, box.localToGlobal(Offset(0, box.size.height)), [
+                              ..._newRepoMenu(),
+                              const MenuAction.divider(),
+                              ..._recentMenu(),
+                            ]);
+                          },
                         ),
-                        PopupMenuItem(
-                          value: 1,
-                          child: ListTile(dense: true, leading: Icon(Icons.create_new_folder_outlined), title: Text('Create repository…')),
-                        ),
-                        PopupMenuItem(
-                          value: 2,
-                          child: ListTile(dense: true, leading: Icon(Icons.cloud_download_outlined), title: Text('Clone repository…')),
-                        ),
-                      ],
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Theme: ${widget.themeMode.name}',
-                icon: Icon(switch (widget.themeMode) {
-                  ThemeMode.system => Icons.brightness_auto,
-                  ThemeMode.dark => Icons.dark_mode,
-                  ThemeMode.light => Icons.light_mode,
-                }, size: 18),
-                onPressed: widget.onCycleTheme,
-              ),
-              IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined, size: 18), onPressed: _editSettings),
-              const SizedBox(width: 6),
-            ],
+                IconButton(
+                  tooltip: 'Theme: ${widget.themeMode.name}',
+                  icon: Icon(switch (widget.themeMode) {
+                    ThemeMode.system => Icons.brightness_auto,
+                    ThemeMode.dark => Icons.dark_mode,
+                    ThemeMode.light => Icons.light_mode,
+                  }, size: 18),
+                  onPressed: widget.onCycleTheme,
+                ),
+                IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined, size: 18), onPressed: _editSettings),
+                const SizedBox(width: 6),
+              ],
+            ),
           ),
         ),
         const Divider(),
@@ -394,6 +423,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             : (d) => showActionMenu(context, d.globalPosition, [
                 // git reports the root with forward slashes; normalize for Explorer.
                 MenuAction('Open repository folder', icon: Icons.folder_open, onTap: () => RepoActions.launch(p.normalize(_tabs[i].repo.path))),
+                const MenuAction.divider(),
+                ..._recentMenu(),
               ]),
         child: Material(
           color: active ? scheme.surface : Colors.transparent,
@@ -402,7 +433,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
             onTap: () {
               setState(() => _active = i);
-              if (i >= 0) _tabs[i].refresh();
+              if (i >= 0) {
+                _tabs[i].refresh();
+                _touchRecent(_tabs[i].repo.path);
+              }
               _persist();
             },
             child: Padding(

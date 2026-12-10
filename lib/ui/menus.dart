@@ -11,8 +11,11 @@ class MenuAction {
   final VoidCallback? onTap;
   final bool danger;
   final bool divider;
-  const MenuAction(this.label, {this.icon, this.onTap, this.danger = false}) : divider = false;
-  const MenuAction.divider() : label = '', icon = null, onTap = null, danger = false, divider = true;
+
+  /// Dimmed text after the label, e.g. a repository's path.
+  final String? detail;
+  const MenuAction(this.label, {this.icon, this.onTap, this.danger = false, this.detail}) : divider = false;
+  const MenuAction.divider() : label = '', icon = null, onTap = null, danger = false, detail = null, divider = true;
 }
 
 Future<void> showActionMenu(BuildContext context, Offset position, List<MenuAction> items) async {
@@ -21,6 +24,8 @@ Future<void> showActionMenu(BuildContext context, Offset position, List<MenuActi
   final selected = await showMenu<int>(
     context: context,
     position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
+    // Menus are 280 px wide at most by default; leave room for details such as paths (cut short with …).
+    constraints: items.any((it) => it.detail != null) ? const BoxConstraints(minWidth: 112, maxWidth: 620) : null,
     items: [
       for (var i = 0; i < items.length; i++)
         if (items[i].divider)
@@ -35,6 +40,16 @@ Future<void> showActionMenu(BuildContext context, Offset position, List<MenuActi
                 Icon(items[i].icon ?? Icons.circle_outlined, size: 17, color: items[i].danger ? scheme.error : scheme.onSurfaceVariant),
                 const SizedBox(width: 10),
                 Text(items[i].label, style: TextStyle(color: items[i].danger ? scheme.error : null, fontSize: 13.5)),
+                if (items[i].detail != null) ...[
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      items[i].detail!,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: scheme.outline, fontSize: 12),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
