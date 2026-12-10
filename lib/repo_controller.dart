@@ -164,12 +164,14 @@ class RepoController extends ChangeNotifier {
   Future<void> _startWatching() async {
     try {
       final gitDir = (await repo.run(['rev-parse', '--absolute-git-dir'])).trim();
+      // The tab may have been closed while it was still loading; don't leave a watcher behind.
+      if (_disposed) return;
       _watch = Directory(gitDir).watch().listen((e) {
         final name = e.path.split(Platform.pathSeparator).last;
         if (name.endsWith('.lock')) return;
         _debounce?.cancel();
         _debounce = Timer(const Duration(milliseconds: 600), () {
-          if (busy == null && !loading) refresh();
+          if (!_disposed && busy == null && !loading) refresh();
         });
       });
     } catch (_) {
