@@ -372,7 +372,9 @@ class GitRepository {
   Future<void> updateRemote(String name, {String? newName, required String url, String? pushUrl}) async {
     var n = name;
     if (newName != null && newName != name) {
-      await run(['remote', 'rename', '--', name, newName]);
+      // No "--": older git (2.31 at least) counts it as an argument and prints usage.
+      // remoteNameProblem() already rejects names that start with "-".
+      await run(['remote', 'rename', name, newName]);
       n = newName;
     }
     await run(['remote', 'set-url', '--', n, url]);
@@ -384,7 +386,8 @@ class GitRepository {
   }
 
   /// Removes remote [name] and its remote-tracking branches. Nothing on the server changes.
-  Future<void> removeRemote(String name) => run(['remote', 'remove', '--', name]);
+  /// No "--" here either (see updateRemote); git won't create a remote whose name starts with "-".
+  Future<void> removeRemote(String name) => run(['remote', 'remove', name]);
 
   /// Why [name] can't be used as a new remote name, or null if it can.
   static String? remoteNameProblem(String name, Iterable<String> taken) {
