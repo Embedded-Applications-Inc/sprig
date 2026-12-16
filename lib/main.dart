@@ -824,6 +824,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ),
         if (!collapsed)
           DecoratedBox(
+            // Drawn over the tabs, so it runs unbroken under the selected one too.
+            position: DecorationPosition.foreground,
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: ink, width: 2)),
             ),
@@ -892,39 +894,56 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 const MenuAction.divider(),
                 ..._recentMenu(),
               ]),
-        child: Material(
-          color: active ? scheme.surface : Colors.transparent,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
-          child: InkWell(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
-            onTap: () {
-              setState(() => _show(i));
-              if (i >= 0) {
-                if (_tabs[i].started) _tabs[i].refresh();
-                _touchRecent(_tabs[i].repo.path);
-              }
-              _persist();
-            },
-            child: Padding(
-              padding: EdgeInsets.only(left: 12, right: i < 0 ? 12 : 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 16, color: active ? scheme.primary : scheme.outline),
-                  const SizedBox(width: 6),
-                  Text(label, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w600 : null)),
-                  if (i >= 0)
-                    IconButton(
-                      tooltip: 'Close',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 14,
-                      icon: const Icon(Icons.close),
-                      onPressed: () => _close(i),
-                    ),
-                ],
+        child: Stack(
+          children: [
+            Material(
+              color: active ? scheme.surface : Colors.transparent,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+              child: InkWell(
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+                onTap: () {
+                  setState(() => _show(i));
+                  if (i >= 0) {
+                    if (_tabs[i].started) _tabs[i].refresh();
+                    _touchRecent(_tabs[i].repo.path);
+                  }
+                  _persist();
+                },
+                child: Padding(
+                  padding: EdgeInsets.only(left: 12, right: i < 0 ? 12 : 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 16, color: active ? scheme.primary : scheme.outline),
+                      const SizedBox(width: 6),
+                      Text(label, style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w600 : null)),
+                      if (i >= 0)
+                        IconButton(
+                          tooltip: 'Close',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 14,
+                          icon: const Icon(Icons.close),
+                          onPressed: () => _close(i),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
+            // The selected tab gets an accent bar along its top, so it stands out in a group too.
+            if (active)
+              Positioned(
+                top: 0,
+                left: 6,
+                right: 6,
+                height: 3,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(2)),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
