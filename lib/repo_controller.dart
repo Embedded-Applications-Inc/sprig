@@ -156,7 +156,14 @@ class RepoController extends ChangeNotifier {
 
   GitRef? get currentBranchRef => refs.where((r) => r.isCurrent).firstOrNull;
 
+  /// Whether [init] has run. A tab restored at startup waits until it is first shown.
+  bool get started => _started;
+  bool _started = false;
+
+  /// Loads the repository and starts watching it; only the first call does anything.
   Future<void> init() async {
+    if (_started) return;
+    _started = true;
     await refresh(selectHead: true);
     _startWatching();
   }

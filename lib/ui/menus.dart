@@ -14,8 +14,11 @@ class MenuAction {
 
   /// Dimmed text after the label, e.g. a repository's path.
   final String? detail;
-  const MenuAction(this.label, {this.icon, this.onTap, this.danger = false, this.detail}) : divider = false;
-  const MenuAction.divider() : label = '', icon = null, onTap = null, danger = false, detail = null, divider = true;
+
+  /// Overrides the icon's color, e.g. a collection's own color.
+  final Color? iconColor;
+  const MenuAction(this.label, {this.icon, this.onTap, this.danger = false, this.detail, this.iconColor}) : divider = false;
+  const MenuAction.divider() : label = '', icon = null, onTap = null, danger = false, detail = null, iconColor = null, divider = true;
 }
 
 Future<void> showActionMenu(BuildContext context, Offset position, List<MenuAction> items) async {
@@ -37,9 +40,19 @@ Future<void> showActionMenu(BuildContext context, Offset position, List<MenuActi
             enabled: items[i].onTap != null,
             child: Row(
               children: [
-                Icon(items[i].icon ?? Icons.circle_outlined, size: 17, color: items[i].danger ? scheme.error : scheme.onSurfaceVariant),
+                Icon(items[i].icon ?? Icons.circle_outlined, size: 17, color: items[i].iconColor ?? (items[i].danger ? scheme.error : scheme.onSurfaceVariant)),
                 const SizedBox(width: 10),
-                Text(items[i].label, style: TextStyle(color: items[i].danger ? scheme.error : null, fontSize: 13.5)),
+                // Without a detail, a long label (e.g. a collection's name) is cut short with ….
+                if (items[i].detail == null)
+                  Flexible(
+                    child: Text(
+                      items[i].label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: items[i].danger ? scheme.error : null, fontSize: 13.5),
+                    ),
+                  )
+                else
+                  Text(items[i].label, style: TextStyle(color: items[i].danger ? scheme.error : null, fontSize: 13.5)),
                 if (items[i].detail != null) ...[
                   const SizedBox(width: 12),
                   Flexible(

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'collections.dart';
 import 'git/repository.dart';
 import 'repo_controller.dart';
 import 'ui/actions.dart';
@@ -78,7 +79,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final _tabs = <RepoController>[];
   int _active = -1; // -1 = start page
   bool _dragging = false; // a file drag is over the window
+  bool _restoring = true; // last session's tabs aren't back yet
   late int _sidebarMaxRows = widget.prefs.getInt('sidebarMaxRows') ?? defaultSidebarMaxRows;
+
+  /// Saved collections, in the order they were made.
+  late final List<RepoCollection> _collections = RepoCollection.decode(widget.prefs.getString('collections'));
+
+  /// Open repo path → id of the collection whose group the tab is in.
+  final _groupOf = <String, String>{};
+
+  /// Ids of groups whose tabs are hidden behind their chip.
+  late final Set<String> _collapsed = {...?widget.prefs.getStringList('collapsedGroups')};
 
   List<String> get _recent => widget.prefs.getStringList('recent') ?? [];
 
@@ -86,6 +97,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    try {
+      final saved = jsonDecode(widget.prefs.getString('openGroups') ?? '{}') as Map<String, dynamic>;
+      for (final e in saved.entries) {
+        if (_collection(e.value as String) != null) _groupOf[e.key] = e.value as String;
+      }
+    } catch (_) {}
     _restore();
   }
 
@@ -101,22 +118,113 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Coming back to the window: pick up changes made in editors/terminals.
-    if (state == AppLifecycleState.resumed && _active >= 0) _tabs[_active].refresh();
+    if (state == AppLifecycleState.resumed && _active >= 0 && _tabs[_active].started) _tabs[_active].refresh();
   }
 
+  /// Brings back last session's tabs (or opens the folders given on the command line) all at once.
+  /// Only the active tab loads now; the others load when they are first shown.
   Future<void> _restore() async {
-    final paths = widget.initialPaths.isNotEmpty ? widget.initialPaths : (widget.prefs.getStringList('open') ?? []);
-    for (final path in paths) {
-      await _open(path, quiet: widget.initialPaths.isEmpty);
-    }
+    final fromArgs = widget.initialPaths.isNotEmpty;
+    final paths = fromArgs ? widget.initialPaths : (widget.prefs.getStringList('open') ?? []);
+    final roots = await _openMany(paths, quiet: !fromArgs);
+    if (!mounted) return;
     final last = widget.prefs.getInt('active') ?? 0;
-    if (widget.initialPaths.isEmpty && _tabs.isNotEmpty) setState(() => _active = last.clamp(0, _tabs.length - 1));
+    setState(() {
+      _restoring = false;
+      if (_tabs.isEmpty) return;
+      // Folders from the command line: show the last one given, as if each had been opened in turn.
+      final lastArg = roots.lastWhere((r) => r != null, orElse: () => null);
+      _show(fromArgs ? _tabs.indexWhere((t) => t.repo.path == lastArg) : last.clamp(0, _tabs.length - 1));
+    });
+    if (_active >= 0) _touchRecent(_tabs[_active].repo.path);
+    _persist();
+  }
+
+  /// Adds tabs for [dirs] in one go, in [group] if given, without loading them or changing the
+  /// active tab. Returns each folder's repository root (null when it isn't in one). A repo that is
+  /// already open keeps its tab (moving into [group]).
+  Future<List<String?>> _openMany(List<String> dirs, {bool quiet = false, String? group}) async {
+    final roots = await Future.wait(dirs.map(GitRepository.findRoot));
+    if (!mounted) return roots;
+    final added = <RepoController>[];
+    for (var i = 0; i < dirs.length; i++) {
+      final root = roots[i];
+      if (root == null) {
+        if (!quiet) _toast('"${dirs[i]}" is not inside a git repository', isError: true);
+      } else if (!_tabs.any((t) => t.repo.path == root) && !added.any((t) => t.repo.path == root)) {
+        added.add(_newTab(root));
+      }
+    }
+    setState(() {
+      _tabs.addAll(added);
+      if (group != null) {
+        for (final root in roots.nonNulls) {
+          _groupOf[root] = group;
+        }
+      }
+    });
+    return roots;
+  }
+
+  RepoController _newTab(String root) {
+    final c = RepoController(GitRepository(root))..onMessage = _toast;
+    // Remember each repository's log view (branches shown, walk options).
+    final saved = widget.prefs.getString('view:$root');
+    if (saved != null) {
+      try {
+        c.viewFromJson(jsonDecode(saved) as Map<String, dynamic>);
+      } catch (_) {}
+    }
+    c.onViewChanged = () => widget.prefs.setString('view:$root', jsonEncode(c.viewToJson()));
+    return c;
   }
 
   void _persist() {
+    if (_restoring) return;
+    final open = {for (final t in _tabs) t.repo.path};
+    _groupOf.removeWhere((path, id) => !open.contains(path) || _collection(id) == null);
+    _collapsed.removeWhere((id) => !_groupOf.containsValue(id));
     widget.prefs.setStringList('open', _tabs.map((t) => t.repo.path).toList());
     widget.prefs.setInt('active', _active);
+    widget.prefs.setString('openGroups', jsonEncode(_groupOf));
+    widget.prefs.setStringList('collapsedGroups', _collapsed.toList());
   }
+
+  void _saveCollections() => widget.prefs.setString('collections', RepoCollection.encode(_collections));
+
+  RepoCollection? _collection(String id) => _collections.where((c) => c.id == id).firstOrNull;
+
+  /// The collection whose group [t] is in, if any.
+  RepoCollection? _groupOfTab(RepoController t) {
+    final id = _groupOf[t.repo.path];
+    return id == null ? null : _collection(id);
+  }
+
+  /// Makes tab [i] active (call inside setState). A tab in a collapsed group opens its group.
+  void _show(int i) {
+    _active = i;
+    final g = i >= 0 ? _groupOf[_tabs[i].repo.path] : null;
+    if (g != null) _collapsed.remove(g);
+  }
+
+  bool _hidden(int i) {
+    final g = _groupOfTab(_tabs[i])?.id;
+    return g != null && _collapsed.contains(g);
+  }
+
+  /// The tab nearest to [from] on the bar that isn't hidden in a collapsed group, or -1 (start page).
+  int _nearestVisible(int from) {
+    final order = [for (final (_, tabs) in _runs()) ...tabs];
+    final pos = order.indexOf(from);
+    for (var d = 1; d < order.length; d++) {
+      for (final j in [pos + d, pos - d]) {
+        if (j >= 0 && j < order.length && !_hidden(order[j])) return order[j];
+      }
+    }
+    return -1;
+  }
+
+  List<(String?, List<int>)> _runs() => tabBarRuns([for (final t in _tabs) _groupOfTab(t)?.id]);
 
   void _toast(String msg, {bool isError = false}) {
     final m = messengerKey.currentState;
@@ -141,35 +249,35 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _open(String dir, {bool quiet = false}) async {
+  /// Opens (or switches to) the tab for the repository holding [dir] and returns its root.
+  /// With [group], the tab joins that collection's group, moving there if it was already open.
+  Future<String?> _open(String dir, {bool quiet = false, String? group}) async {
     final root = await GitRepository.findRoot(dir);
+    if (!mounted) return null;
     if (root == null) {
       if (!quiet) _toast('"$dir" is not inside a git repository', isError: true);
-      return;
+      return null;
     }
     final existing = _tabs.indexWhere((t) => t.repo.path == root);
     if (existing >= 0) {
-      setState(() => _active = existing);
+      setState(() {
+        if (group != null) _groupOf[root] = group;
+        _show(existing);
+      });
       _touchRecent(root);
       _persist();
-      return;
+      return root;
     }
-    final c = RepoController(GitRepository(root))..onMessage = _toast;
-    // Remember each repository's log view (branches shown, walk options).
-    final saved = widget.prefs.getString('view:$root');
-    if (saved != null) {
-      try {
-        c.viewFromJson(jsonDecode(saved) as Map<String, dynamic>);
-      } catch (_) {}
-    }
-    c.onViewChanged = () => widget.prefs.setString('view:$root', jsonEncode(c.viewToJson()));
+    final c = _newTab(root);
     setState(() {
       _tabs.add(c);
-      _active = _tabs.length - 1;
+      if (group != null) _groupOf[root] = group;
+      _show(_tabs.length - 1);
     });
     _touchRecent(root);
     _persist();
     await c.init();
+    return root;
   }
 
   /// Moves [root] to the top of the recently viewed list (opening a repo or switching to its tab).
@@ -201,12 +309,237 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     MenuAction('Clone repository…', icon: Icons.cloud_download_outlined, onTap: _clone),
   ];
 
-  void _close(int i) {
+  void _close(int i) => _closeTabs([_tabs[i]]);
+
+  /// Closes [gone]. The active tab stays active if it is still open; otherwise the tab that took
+  /// its place on the bar becomes active.
+  void _closeTabs(Iterable<RepoController> gone) {
+    final closing = gone.toSet();
+    if (closing.isEmpty) return;
+    final current = _active >= 0 ? _tabs[_active] : null;
     setState(() {
-      _tabs.removeAt(i).dispose();
-      if (_active >= _tabs.length) _active = _tabs.length - 1;
+      final before = current == null ? 0 : _tabs.take(_active).where(closing.contains).length;
+      _tabs.removeWhere(closing.contains);
+      for (final t in closing) {
+        t.dispose();
+      }
+      if (current == null) return;
+      if (!closing.contains(current)) {
+        _active = _tabs.indexOf(current);
+      } else {
+        _active = (_active - before).clamp(-1, _tabs.length - 1);
+        if (_active >= 0 && _hidden(_active)) _active = _nearestVisible(_active);
+      }
     });
     _persist();
+  }
+
+  List<RepoController> _tabsIn(String id) => [
+    for (final t in _tabs)
+      if (_groupOf[t.repo.path] == id) t,
+  ];
+
+  /// Opens every repository in [col] as one group, all at once, and switches to its first tab.
+  /// Only that tab loads now; the others load when they are first shown.
+  Future<void> _openCollection(RepoCollection col) async {
+    if (col.paths.isEmpty) {
+      _toast('"${col.name}" is empty. Right-click a tab to add it to the collection.');
+      return;
+    }
+    final missing = [
+      for (final path in col.paths)
+        if (!Directory(path).existsSync()) path,
+    ];
+    final roots = await _openMany([
+      for (final path in col.paths)
+        if (!missing.contains(path)) path,
+    ], group: col.id);
+    if (!mounted) return;
+    final first = roots.nonNulls.firstOrNull;
+    if (first != null) {
+      setState(() => _show(_tabs.indexWhere((t) => t.repo.path == first)));
+      _touchRecent(first);
+      _persist();
+    }
+    if (missing.isNotEmpty) {
+      _toast(
+        '${missing.length == 1 ? 'A repository' : '${missing.length} repositories'} in "${col.name}" could not be found:\n'
+        '${missing.map(p.normalize).join('\n')}',
+        isError: true,
+      );
+    }
+  }
+
+  void _toggleGroup(String id) {
+    setState(() {
+      if (_collapsed.remove(id)) return;
+      _collapsed.add(id);
+      if (_active >= 0 && _hidden(_active)) _active = _nearestVisible(_active);
+    });
+    _persist();
+  }
+
+  /// Puts tab [t] in [col]'s group and saves it in the collection. A tab in another group moves
+  /// out of that collection.
+  void _addToCollection(RepoController t, RepoCollection col) {
+    final path = t.repo.path;
+    final old = _groupOfTab(t);
+    setState(() {
+      if (old != null && old != col) old.paths.remove(path);
+      if (!col.paths.contains(path)) col.paths.add(path);
+      _groupOf[path] = col.id;
+      _collapsed.remove(col.id);
+    });
+    _saveCollections();
+    _persist();
+  }
+
+  void _removeFromCollection(RepoController t) {
+    final col = _groupOfTab(t);
+    if (col == null) return;
+    setState(() {
+      col.paths.remove(t.repo.path);
+      _groupOf.remove(t.repo.path);
+    });
+    _saveCollections();
+    _persist();
+  }
+
+  /// Asks for a name and makes a collection holding [tabs].
+  Future<void> _newCollection(List<RepoController> tabs) async {
+    final r = await askText(
+      context,
+      title: 'New collection',
+      label: 'Name',
+      hint: tabs.isEmpty ? null : 'Holds ${tabs.map((t) => t.repo.name).join(', ')}',
+      action: 'Create',
+    );
+    if (r == null || !mounted) return;
+    final col = RepoCollection(id: DateTime.now().microsecondsSinceEpoch.toString(), name: r.$1, color: _collections.length % collectionColors.length);
+    setState(() => _collections.add(col));
+    for (final t in tabs) {
+      if (_tabs.contains(t)) _addToCollection(t, col);
+    }
+    _saveCollections();
+  }
+
+  Future<void> _renameCollection(RepoCollection col) async {
+    final r = await askText(context, title: 'Rename collection', label: 'Name', initial: col.name, action: 'Rename');
+    if (r == null || !mounted) return;
+    setState(() => col.name = r.$1);
+    _saveCollections();
+  }
+
+  void _pickColor(RepoCollection col, Offset at) {
+    final b = Theme.of(context).brightness;
+    showActionMenu(context, at, [
+      for (var i = 0; i < collectionColors.length; i++)
+        MenuAction(
+          collectionColors[i].$1,
+          icon: i == col.color ? Icons.check_circle : Icons.circle,
+          iconColor: collectionInk(i, b),
+          onTap: () {
+            setState(() => col.color = i);
+            _saveCollections();
+          },
+        ),
+    ]);
+  }
+
+  /// Removes [id]'s group from the bar; its tabs stay open on their own.
+  void _ungroup(String id) {
+    setState(() {
+      _groupOf.removeWhere((_, g) => g == id);
+      _collapsed.remove(id);
+    });
+    _persist();
+  }
+
+  Future<void> _deleteCollection(RepoCollection col) async {
+    final ok = await confirm(
+      context,
+      'Delete collection',
+      'Delete "${col.name}"? Its repositories stay on disk, and any open tabs stay open.',
+      action: 'Delete',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    _ungroup(col.id);
+    setState(() => _collections.remove(col));
+    _saveCollections();
+  }
+
+  /// Collections for the + menu and the tab line's right-click menu.
+  List<MenuAction> _collectionsMenu() {
+    final b = Theme.of(context).brightness;
+    final loose = [
+      for (final t in _tabs)
+        if (_groupOfTab(t) == null) t,
+    ];
+    return [
+      for (final col in _collections)
+        MenuAction(
+          col.name,
+          icon: Icons.folder_copy_outlined,
+          iconColor: collectionInk(col.color, b),
+          detail: _count(col.paths.length),
+          onTap: () => _openCollection(col),
+        ),
+      MenuAction('New collection from open tabs…', icon: Icons.create_new_folder_outlined, onTap: loose.isEmpty ? null : () => _newCollection(loose)),
+    ];
+  }
+
+  static String _count(int n) => n == 1 ? '1 repository' : '$n repositories';
+
+  /// Right-click menu of a group's chip.
+  List<MenuAction> _groupMenu(RepoCollection col, Offset at) {
+    final collapsed = _collapsed.contains(col.id);
+    final active = _active >= 0 ? _tabs[_active] : null;
+    final closed = col.paths.where((path) => !_tabs.any((t) => t.repo.path == path)).length;
+    return [
+      MenuAction(collapsed ? 'Show tabs' : 'Hide tabs', icon: collapsed ? Icons.unfold_more : Icons.unfold_less, onTap: () => _toggleGroup(col.id)),
+      if (closed > 0)
+        MenuAction('Reopen ${closed == 1 ? 'closed repository' : '$closed closed repositories'}', icon: Icons.tab_outlined, onTap: () => _openCollection(col)),
+      if (active != null && _groupOfTab(active) != col)
+        MenuAction(
+          _groupOfTab(active) == null ? 'Add ${active.repo.name}' : 'Move ${active.repo.name} here',
+          icon: Icons.add,
+          onTap: () => _addToCollection(active, col),
+        ),
+      const MenuAction.divider(),
+      MenuAction('Rename…', icon: Icons.edit_outlined, onTap: () => _renameCollection(col)),
+      MenuAction('Change color…', icon: Icons.palette_outlined, onTap: () => _pickColor(col, at)),
+      const MenuAction.divider(),
+      MenuAction('Close group', icon: Icons.close, onTap: () => _closeTabs(_tabsIn(col.id))),
+      MenuAction('Ungroup tabs', icon: Icons.layers_clear_outlined, onTap: () => _ungroup(col.id)),
+      MenuAction('Delete collection…', icon: Icons.delete_outline, danger: true, onTap: () => _deleteCollection(col)),
+    ];
+  }
+
+  /// Collection entries of a repo tab's right-click menu.
+  List<MenuAction> _tabCollectionMenu(RepoController t, Offset at) {
+    final col = _groupOfTab(t);
+    return [
+      MenuAction(col == null ? 'Add to collection…' : 'Move to another collection…', icon: Icons.folder_copy_outlined, onTap: () => _pickCollectionFor(t, at)),
+      if (col != null) MenuAction('Remove from ${col.name}', icon: Icons.remove_circle_outline, onTap: () => _removeFromCollection(t)),
+    ];
+  }
+
+  void _pickCollectionFor(RepoController t, Offset at) {
+    final b = Theme.of(context).brightness;
+    final others = _collections.where((c) => c != _groupOfTab(t)).toList();
+    showActionMenu(context, at, [
+      for (final col in others)
+        MenuAction(
+          col.name,
+          icon: Icons.folder_copy_outlined,
+          iconColor: collectionInk(col.color, b),
+          detail: _count(col.paths.length),
+          onTap: () => _addToCollection(t, col),
+        ),
+      if (others.isNotEmpty) const MenuAction.divider(),
+      MenuAction('New collection…', icon: Icons.add, onTap: () => _newCollection([t])),
+    ]);
   }
 
   /// Opens a tab for each dropped folder; a dropped file opens the repo it lives in.
@@ -302,6 +635,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // A tab that was restored or opened with a collection loads the first time it is shown.
+    if (_active >= 0 && !_tabs[_active].started) {
+      final t = _tabs[_active];
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_tabs.contains(t)) t.init();
+      });
+    }
     return Scaffold(
       body: DropTarget(
         onDragEntered: (_) => setState(() => _dragging = true),
@@ -339,7 +679,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       children: [
         GestureDetector(
           // Right-click on the tab line (outside a repo tab) lists recently viewed repositories.
-          onSecondaryTapUp: (d) => showActionMenu(context, d.globalPosition, [..._recentMenu(), const MenuAction.divider(), ..._newRepoMenu()]),
+          onSecondaryTapUp: (d) => showActionMenu(context, d.globalPosition, [
+            ..._recentMenu(),
+            const MenuAction.divider(),
+            ..._collectionsMenu(),
+            const MenuAction.divider(),
+            ..._newRepoMenu(),
+          ]),
           child: Container(
             height: 40,
             color: scheme.surfaceContainer,
@@ -353,16 +699,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     scrollDirection: Axis.horizontal,
                     children: [
                       _tab(-1, 'Start', Icons.home_outlined),
-                      for (var i = 0; i < _tabs.length; i++) _tab(i, _tabs[i].repo.name, Icons.folder_outlined),
+                      for (final (g, tabs) in _runs())
+                        if (g == null) _tab(tabs.single, _tabs[tabs.single].repo.name, Icons.folder_outlined) else _group(_collection(g)!, tabs),
                       Builder(
                         builder: (context) => IconButton(
-                          tooltip: 'Open, create or clone a repository, or reopen a recent one',
+                          tooltip: 'Open, create or clone a repository, or open a collection or a recent repository',
                           icon: const Icon(Icons.add, size: 18),
                           onPressed: () {
                             // Drop the menu down from the button's bottom-left corner.
                             final box = context.findRenderObject() as RenderBox;
                             showActionMenu(context, box.localToGlobal(Offset(0, box.size.height)), [
                               ..._newRepoMenu(),
+                              const MenuAction.divider(),
+                              ..._collectionsMenu(),
                               const MenuAction.divider(),
                               ..._recentMenu(),
                             ]);
@@ -389,7 +738,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ),
         const Divider(),
         Expanded(
-          child: _active < 0
+          // Blank until last session's tabs are back, so the start page doesn't flash up first.
+          child: _restoring
+              ? const SizedBox.shrink()
+              : _active < 0
               ? _StartPage(
                   recent: _recent,
                   onOpen: _open,
@@ -400,12 +752,75 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     widget.prefs.setStringList('recent', _recent.where((x) => x != r).toList());
                     setState(() {});
                   },
+                  collections: _collections,
+                  onOpenCollection: _openCollection,
+                  onDeleteCollection: _deleteCollection,
                 )
               : IndexedStack(
                   index: _active,
                   children: [for (final t in _tabs) RepoPage(key: ObjectKey(t), c: t, sidebarMaxRows: _sidebarMaxRows)],
                 ),
         ),
+      ],
+    );
+  }
+
+  /// A collection's chip followed by its tabs, which a colored line underlines. Clicking the chip
+  /// hides or shows the tabs; middle-click closes the group.
+  Widget _group(RepoCollection col, List<int> tabs) {
+    final b = Theme.of(context).brightness;
+    final ink = collectionInk(col.color, b);
+    final collapsed = _collapsed.contains(col.id);
+    return Row(
+      key: ValueKey('group:${col.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 5, left: 4, right: 2),
+          child: Center(
+            child: GestureDetector(
+              onTertiaryTapUp: (_) => _closeTabs(_tabsIn(col.id)),
+              onSecondaryTapUp: (d) => showActionMenu(context, d.globalPosition, _groupMenu(col, d.globalPosition)),
+              child: Tooltip(
+                message: '${collapsed ? 'Show' : 'Hide'} the tabs of ${col.name}',
+                waitDuration: const Duration(milliseconds: 600),
+                child: Material(
+                  color: collectionFill(col.color, b),
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _toggleGroup(col.id),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 9, right: 5, top: 3, bottom: 3),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.folder_copy_outlined, size: 15, color: ink),
+                          const SizedBox(width: 6),
+                          Text(
+                            col.name,
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: ink),
+                          ),
+                          const SizedBox(width: 6),
+                          Text('${tabs.length}', style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.8))),
+                          Icon(collapsed ? Icons.chevron_right : Icons.chevron_left, size: 16, color: ink),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (!collapsed)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: ink, width: 2)),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final i in tabs) _tab(i, _tabs[i].repo.name, Icons.folder_outlined)]),
+          ),
+        const SizedBox(width: 6),
       ],
     );
   }
@@ -423,6 +838,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             : (d) => showActionMenu(context, d.globalPosition, [
                 // git reports the root with forward slashes; normalize for Explorer.
                 MenuAction('Open repository folder', icon: Icons.folder_open, onTap: () => RepoActions.launch(p.normalize(_tabs[i].repo.path))),
+                ..._tabCollectionMenu(_tabs[i], d.globalPosition),
                 const MenuAction.divider(),
                 ..._recentMenu(),
               ]),
@@ -432,9 +848,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           child: InkWell(
             borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
             onTap: () {
-              setState(() => _active = i);
+              setState(() => _show(i));
               if (i >= 0) {
-                _tabs[i].refresh();
+                if (_tabs[i].started) _tabs[i].refresh();
                 _touchRecent(_tabs[i].repo.path);
               }
               _persist();
@@ -472,6 +888,9 @@ class _StartPage extends StatelessWidget {
   final VoidCallback onClone;
   final VoidCallback onCreate;
   final void Function(String) onForget;
+  final List<RepoCollection> collections;
+  final void Function(RepoCollection) onOpenCollection;
+  final void Function(RepoCollection) onDeleteCollection;
   const _StartPage({
     required this.recent,
     required this.onOpen,
@@ -479,7 +898,18 @@ class _StartPage extends StatelessWidget {
     required this.onClone,
     required this.onCreate,
     required this.onForget,
+    required this.collections,
+    required this.onOpenCollection,
+    required this.onDeleteCollection,
   });
+
+  Widget _heading(ColorScheme scheme, String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w700, color: scheme.outline),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -515,12 +945,30 @@ class _StartPage extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 28),
-            if (recent.isNotEmpty) ...[
-              Text(
-                'RECENT',
-                style: TextStyle(fontSize: 11.5, letterSpacing: 0.6, fontWeight: FontWeight.w700, color: scheme.outline),
+            if (collections.isNotEmpty) ...[
+              _heading(scheme, 'COLLECTIONS'),
+              Card(
+                margin: EdgeInsets.zero,
+                elevation: 0,
+                color: scheme.surfaceContainerLow,
+                child: Column(
+                  children: [
+                    for (final col in collections)
+                      ListTile(
+                        dense: true,
+                        leading: Icon(Icons.folder_copy_outlined, color: collectionInk(col.color, Theme.of(context).brightness)),
+                        title: Text(col.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(col.paths.isEmpty ? 'Empty' : col.paths.map(p.basename).join(', '), overflow: TextOverflow.ellipsis),
+                        onTap: () => onOpenCollection(col),
+                        trailing: IconButton(tooltip: 'Delete collection', icon: const Icon(Icons.close, size: 16), onPressed: () => onDeleteCollection(col)),
+                      ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 20),
+            ],
+            if (recent.isNotEmpty) ...[
+              _heading(scheme, 'RECENT'),
               Card(
                 margin: EdgeInsets.zero,
                 elevation: 0,
