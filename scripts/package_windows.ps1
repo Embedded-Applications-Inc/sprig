@@ -5,6 +5,10 @@
 #
 # Needs: Flutter (stable), Visual Studio 2022 with the "Desktop development
 # with C++" workload, and Git for Windows (Sprig runs git.exe at runtime).
+#
+# With -DeployTo <folder>, the unzipped app is also copied to that folder, replacing what was
+# there (build.cmd deploys to _deploy\sprig). A relative folder is taken from the repo root.
+param([string]$DeployTo)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
@@ -36,4 +40,19 @@ foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
 
 Compress-Archive -Path $out -DestinationPath $zip
 Write-Host "Built $zip"
-Write-Host "Unzip anywhere and run sprig.exe (optionally: sprig.exe C:\path\to\repo)."
+
+if ($DeployTo) {
+    $deploy = if ([IO.Path]::IsPathRooted($DeployTo)) { $DeployTo } else { Join-Path (Get-Location) $DeployTo }
+    $deploy = [IO.Path]::GetFullPath($deploy)
+    # A running copy locks its files, which would leave a half-updated folder.
+    $running = Get-Process sprig -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($deploy, [StringComparison]::OrdinalIgnoreCase) }
+    if ($running) { throw "Sprig is running from $deploy; close it and run the build again" }
+    # /MIR makes the folder an exact copy: files the new build no longer has are removed.
+    robocopy $out $deploy /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Copying to $deploy failed (robocopy exit code $LASTEXITCODE)" }
+    Write-Host "Deployed to $deploy (sprig.exe $((Get-Item (Join-Path $deploy 'sprig.exe')).VersionInfo.FileVersion))"
+} else {
+    Write-Host "Unzip anywhere and run sprig.exe (optionally: sprig.exe C:\path\to\repo)."
+}
+# robocopy reports success as 1 (files copied); don't let that become the script's exit code.
+exit 0

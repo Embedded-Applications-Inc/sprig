@@ -73,6 +73,8 @@ tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.
 build.cmd   # runs scripts\package_windows.ps1 -> dist\sprig-<version>-windows-x64.zip
 ```
 
+`build.cmd` also deploys the unzipped app to `_deploy\sprig`, replacing the copy there (close Sprig if it is running from that folder). Run `scripts\package_windows.ps1 -DeployTo <folder>` to deploy somewhere else, or without `-DeployTo` to only build the zip.
+
 Unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
 
 The version comes from `version:` in `pubspec.yaml`. Both packaging scripts set the build number to the commits since the last `v*` tag, so the title bar reads `Sprig 0.1.0` for a release and `Sprig 0.1.0+3` three commits after it.
