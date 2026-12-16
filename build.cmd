@@ -4,5 +4,5 @@ rem and deploys the unzipped app to _deploy\sprig (close Sprig there first).
 rem Runs scripts\package_windows.ps1; see the Releases section of README.md for what it needs.
 rem On Linux, run ./build.sh instead.
 setlocal
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\package_windows.ps1" -DeployTo _deploy\sprig
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\package_windows.ps1" -DeployTo _deploy\sprig %*
 exit /b %ERRORLEVEL%

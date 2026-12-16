@@ -72,8 +72,10 @@ tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.
 **Windows x64:** on a Windows PC with Flutter, Visual Studio 2022 ("Desktop development with C++") and Git for Windows, run this from the repo root:
 
 ```powershell
-build.cmd   # runs scripts\package_windows.ps1 -> dist\sprig-<version>-windows-x64.zip
+.\build.cmd   # runs scripts\package_windows.ps1 -> dist\sprig-<version>-windows-x64.zip
 ```
+
+Flutter doesn't have to be on `PATH`: the script also looks in `FLUTTER_ROOT` and the usual install folders (`C:\_dev\flutter`, `C:\flutter`, `C:\src\flutter`, `%USERPROFILE%\flutter`, …). Otherwise point it at the SDK with `.\build.cmd -Flutter C:\path\to\flutter`.
 
 `build.cmd` also deploys the unzipped app to `_deploy\sprig`, replacing the copy there (close Sprig if it is running from that folder). Run `scripts\package_windows.ps1 -DeployTo <folder>` to deploy somewhere else, or without `-DeployTo` to only build the zip.
 
