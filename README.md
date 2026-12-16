@@ -65,6 +65,8 @@ Releases are built on the platform they target (Flutter can't cross-compile). Fr
 tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.sh
 ```
 
+`build.sh` also deploys the app to `_deploy/sprig`, replacing the copy there (close Sprig if it is running from that folder). Run `scripts/package_linux.sh --deploy-to <folder>` to deploy somewhere else, or without `--deploy-to` to only build the archive.
+
 `install.sh` installs for the current user without root: the app goes in `~/.local/opt/sprig`, a `sprig` launcher in `~/.local/bin`, and a menu entry with an icon. `uninstall.sh` removes them.
 
 **Windows x64:** on a Windows PC with Flutter, Visual Studio 2022 ("Desktop development with C++") and Git for Windows, run this from the repo root:

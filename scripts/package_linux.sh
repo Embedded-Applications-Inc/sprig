@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 # Builds a release of Sprig for Linux x64 and packages it as
 # dist/sprig-<version>-linux-x64.tar.gz (with install.sh / uninstall.sh inside).
+#
+# With --deploy-to <folder>, the app (the bundle that install.sh would install) is also copied to
+# that folder, replacing what was there (build.sh deploys to _deploy/sprig). A relative folder is
+# taken from the repo root.
 set -euo pipefail
+
+DEPLOY_TO=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --deploy-to) DEPLOY_TO="${2:?--deploy-to needs a folder}"; shift 2 ;;
+    *) echo "Unknown option: $1 (expected --deploy-to <folder>)" >&2; exit 2 ;;
+  esac
+done
 
 cd "$(dirname "$0")/.."
 VERSION=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')
@@ -70,3 +82,24 @@ EOS
 chmod +x "$OUT/install.sh" "$OUT/uninstall.sh"
 tar -C dist -czf "dist/${NAME}.tar.gz" "$NAME"
 echo "Built dist/${NAME}.tar.gz"
+
+if [[ -n "$DEPLOY_TO" ]]; then
+  DEPLOY=$(realpath -m "$DEPLOY_TO")
+  if [[ "$DEPLOY" == "/" || "$DEPLOY" == "$PWD" || "$DEPLOY" == "$HOME" ]]; then
+    echo "Refusing to replace $DEPLOY; deploy to a folder of its own" >&2
+    exit 1
+  fi
+  # A running copy would keep using files that are about to be replaced.
+  for exe in /proc/[0-9]*/exe; do
+    target=$(readlink "$exe" 2>/dev/null) || continue
+    if [[ "$target" == "$DEPLOY"/* ]]; then
+      echo "Sprig is running from $DEPLOY; close it and run the build again" >&2
+      exit 1
+    fi
+  done
+  # Replace the folder outright, so files the new build no longer has are gone.
+  rm -rf "$DEPLOY"
+  mkdir -p "$(dirname "$DEPLOY")"
+  cp -r "$OUT/sprig" "$DEPLOY"
+  echo "Deployed to $DEPLOY"
+fi
