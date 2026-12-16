@@ -56,12 +56,12 @@ flutter build linux --release   # binary in build/linux/x64/release/bundle/sprig
 
 ## Releases
 
-Releases are built on the platform they target (Flutter can't cross-compile).
+Releases are built on the platform they target (Flutter can't cross-compile). From the repo root, run `build.cmd` on Windows or `./build.sh` on Linux; each runs that platform's packaging script below.
 
 **Linux x64:**
 
 ```bash
-./scripts/package_linux.sh          # -> dist/sprig-<version>-linux-x64.tar.gz
+./build.sh                          # runs scripts/package_linux.sh -> dist/sprig-<version>-linux-x64.tar.gz
 tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.sh
 ```
 
@@ -70,7 +70,7 @@ tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.
 **Windows x64:** on a Windows PC with Flutter, Visual Studio 2022 ("Desktop development with C++") and Git for Windows, run this from the repo root:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\package_windows.ps1   # -> dist\sprig-<version>-windows-x64.zip
+build.cmd   # runs scripts\package_windows.ps1 -> dist\sprig-<version>-windows-x64.zip
 ```
 
 Unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.

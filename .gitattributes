@@ -1,0 +1,4 @@
+# Shell scripts run on Linux and must keep LF endings, even in a Windows checkout
+# (core.autocrlf would give them CRLF, which bash rejects). Batch files want CRLF.
+*.sh text eol=lf
+*.cmd text eol=crlf
