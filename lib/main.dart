@@ -766,7 +766,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   /// A collection's chip followed by its tabs, which a colored line underlines. Clicking the chip
-  /// hides or shows the tabs; middle-click closes the group.
+  /// hides or shows the tabs; middle-click closes the group; dropping a tab on it adds the tab.
   Widget _group(RepoCollection col, List<int> tabs) {
     final b = Theme.of(context).brightness;
     final ink = collectionInk(col.color, b);
@@ -781,30 +781,39 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             child: GestureDetector(
               onTertiaryTapUp: (_) => _closeTabs(_tabsIn(col.id)),
               onSecondaryTapUp: (d) => showActionMenu(context, d.globalPosition, _groupMenu(col, d.globalPosition)),
-              child: Tooltip(
-                message: '${collapsed ? 'Show' : 'Hide'} the tabs of ${col.name}',
-                waitDuration: const Duration(milliseconds: 600),
-                child: Material(
-                  color: collectionFill(col.color, b),
-                  borderRadius: BorderRadius.circular(12),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => _toggleGroup(col.id),
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 9, right: 5, top: 3, bottom: 3),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.folder_copy_outlined, size: 15, color: ink),
-                          const SizedBox(width: 6),
-                          Text(
-                            col.name,
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: ink),
-                          ),
-                          const SizedBox(width: 6),
-                          Text('${tabs.length}', style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.8))),
-                          Icon(collapsed ? Icons.chevron_right : Icons.chevron_left, size: 16, color: ink),
-                        ],
+              child: DragTarget<RepoController>(
+                // A tab already in this group has nowhere to go.
+                onWillAcceptWithDetails: (d) => _groupOfTab(d.data) != col,
+                onAcceptWithDetails: (d) => _dropOnCollection(d.data, col),
+                builder: (context, hovering, _) => Tooltip(
+                  message: '${collapsed ? 'Show' : 'Hide'} the tabs of ${col.name}',
+                  waitDuration: const Duration(milliseconds: 600),
+                  child: Material(
+                    // Lights up while a tab is dragged over it.
+                    color: hovering.isEmpty ? collectionFill(col.color, b) : ink.withValues(alpha: 0.32),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: hovering.isEmpty ? BorderSide.none : BorderSide(color: ink, width: 1.5),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _toggleGroup(col.id),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 9, right: 5, top: 3, bottom: 3),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.folder_copy_outlined, size: 15, color: ink),
+                            const SizedBox(width: 6),
+                            Text(
+                              col.name,
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: ink),
+                            ),
+                            const SizedBox(width: 6),
+                            Text('${tabs.length}', style: TextStyle(fontSize: 12, color: ink.withValues(alpha: 0.8))),
+                            Icon(collapsed ? Icons.chevron_right : Icons.chevron_left, size: 16, color: ink),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -825,7 +834,48 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     );
   }
 
+  /// A tab dropped on a collection's chip joins that collection (moving out of its old one).
+  void _dropOnCollection(RepoController t, RepoCollection col) {
+    final moved = _groupOfTab(t) != null;
+    _addToCollection(t, col);
+    _toast('${moved ? 'Moved' : 'Added'} ${t.repo.name} to ${col.name}');
+  }
+
+  /// What follows the pointer while a tab is dragged.
+  Widget _dragFeedback(String label, IconData icon) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      elevation: 6,
+      color: scheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: scheme.primary),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _tab(int i, String label, IconData icon) {
+    final tab = _tabFace(i, label, icon);
+    if (i < 0) return tab;
+    // Repo tabs can be dragged onto a collection's chip.
+    return Draggable<RepoController>(
+      data: _tabs[i],
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      feedback: _dragFeedback(label, icon),
+      childWhenDragging: Opacity(opacity: 0.4, child: tab),
+      child: tab,
+    );
+  }
+
+  Widget _tabFace(int i, String label, IconData icon) {
     final scheme = Theme.of(context).colorScheme;
     final active = i == _active;
     return Padding(

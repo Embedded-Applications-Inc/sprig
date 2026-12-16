@@ -260,6 +260,41 @@ void main() {
     });
   });
 
+  testWidgets('dragging a tab onto a collection chip adds it to the collection', (tester) async {
+    await tester.runAsync(() async {
+      final prefs = await pumpApp(tester, {
+        'collections': work([rootB]),
+        'open': [rootA, rootB],
+        'openGroups': jsonEncode({rootB: 'c1'}),
+        'active': 0,
+      });
+      await waitFor(tester, () => find.byTooltip('Close').evaluate().length == 2);
+
+      /// Drags with the mouse (a touch drag would scroll the tab bar instead).
+      Future<void> drag(Finder from, Finder to) async {
+        final g = await tester.startGesture(tester.getCenter(from), kind: PointerDeviceKind.mouse);
+        final end = tester.getCenter(to);
+        for (var i = 1; i <= 10; i++) {
+          await g.moveTo(Offset.lerp(tester.getCenter(from), end, i / 10)!);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await g.up();
+        await settle(tester);
+      }
+
+      // A tab already in the group: dropping it on its own chip changes nothing.
+      await drag(find.descendant(of: find.byKey(const ValueKey('group:c1')), matching: find.text(p.basename(rootB))), chip('Work'));
+      expect(RepoCollection.decode(prefs.getString('collections')).single.paths, [rootB]);
+
+      await drag(find.text(p.basename(rootA)).first, chip('Work'));
+      expect(RepoCollection.decode(prefs.getString('collections')).single.paths, [rootB, rootA]);
+      expect(openGroups(prefs), {rootA: 'c1', rootB: 'c1'});
+      expect(tabsIn('c1'), findsNWidgets(2));
+      expect(prefs.getStringList('open'), [rootA, rootB], reason: 'both tabs stay open');
+      await closeApp(tester);
+    });
+  });
+
   testWidgets('closing a tab to the left of the active one keeps the active tab', (tester) async {
     await tester.runAsync(() async {
       final prefs = await pumpApp(tester, {
