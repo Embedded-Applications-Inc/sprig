@@ -23,6 +23,7 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 - **Reflog** (toolbar button) lists where HEAD or a branch has been. Right-click an entry to create a branch there, check it out or reset to it, so you can get commits back after a bad reset or rebase.
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone. The **+** button and a right-click anywhere on the tab line also list recently viewed repositories (most recent first; switching tabs counts as viewing), so a closed tab is one click away.
 - **Collections**: a named set of repositories that opens as a group of tabs. Drag a tab onto a collection's chip, right-click a tab and choose **Add to collection…**, or use **New collection from open tabs…** in the **+** menu. Open a collection from the **+** menu, the tab line's right-click menu or the start page. On the tab bar a group is a colored chip followed by its tabs, which a line in the same color underlines. Click the chip to hide or show the tabs. Right-click it to rename the collection, change its color, reopen repos you closed, close or ungroup the tabs, or delete the collection. Closing one tab keeps it in the collection, and groups (hidden or not) are restored on restart.
+- **Release** (toolbar button, shown for repositories with a `.release.json`): checks, version, release notes, annotated tag, build, deploy and push, one step at a time. The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - Light, dark and system themes.
@@ -82,6 +83,44 @@ Flutter doesn't have to be on `PATH`: the script also looks in `FLUTTER_ROOT` an
 Unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
 
 The version comes from `version:` in `pubspec.yaml`. Both packaging scripts set the build number to the commits since the last `v*` tag, so the title bar reads `Sprig 0.1.0` for a release and `Sprig 0.1.0+3` three commits after it.
+
+## Releasing from Sprig
+
+A repository with a `.release.json` in its root gets a **Release** button in the toolbar. It walks through a release in seven steps:
+
+1. **Checks**: the branch is one of `releaseBranches`, there are no uncommitted changes (apart from `allowedDirtyPaths`), the branch isn't behind its upstream, and the version file matches. The file's `instructions` are listed as a checklist.
+2. **Version**: Patch, Minor or Major from the last tag, or type one. If `pubspec.yaml` (the `versionFile`) has another version, one click updates and commits it.
+3. **Release notes**: the commits since the last tag, merges left out, with version bumps, CI and test commits unticked. **Group by type** sorts conventional commits into New, Fixes and so on; **Draft with AI** writes them from the commits (see below). The notes stay editable.
+4. **Tag**: an annotated tag on HEAD with the notes as its message. It stays local until the push step, so a failed build can still be undone (closing the dialog offers to delete it).
+5. **Build**: runs this platform's build command in the repo root and shows its output. **Cancel** stops it and everything it started.
+6. **Deploy**: copies the newest file matching each artifact, renamed like `sprig-v0.3.0-0-main-ab12cd3-20261217-windows-x64.zip`, to each ticked target, with the notes beside it as `…_notes.md`.
+7. **Push**: pushes the branch and the tag together.
+
+Sprig's own [`.release.json`](.release.json) is a working example:
+
+```json
+{
+  "build": { "windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\package_windows.ps1", "linux": "bash scripts/package_linux.sh" },
+  "releaseBranches": ["main"],
+  "allowedDirtyPaths": ["dist/"],
+  "versionFile": { "path": "pubspec.yaml", "pattern": "^version:\\s*([^+\\s]+)" },
+  "artifacts": [{ "source": "dist/sprig-*-windows-x64.zip", "suffix": "windows-x64", "platform": "windows" }],
+  "targets": [
+    { "type": "folder", "name": "Local", "path": "_deploy/" },
+    { "type": "folder", "name": "Shared drive", "path": "G:/Shared drives/Releases/Sprig", "enabled": false }
+  ],
+  "instructions": ["Things to check by hand"],
+  "notesInstructions": ["Guidance for whoever writes the notes"]
+}
+```
+
+- `build` can also be a single command for every platform (`"build": "make"`), and `artifacts` without a `platform` apply everywhere. Patterns take `*`, `**` and `?`.
+- `deployName` picks the parts of the deployed names (`includeTag`, `includeCommitCount`, `includeBranch`, `includeShortSha`, `includeDate`, all on by default); `tagPrefix` defaults to `v`.
+- A `folder` target takes any folder: a relative path is taken from the repo root, and `~`, `%NAME%` and `${NAME}` are expanded. Synced folders such as **Google Drive for desktop** (`G:\My Drive\…` or `G:\Shared drives\…`) and network shares work as folders. Where a folder differs between computers, type it in the Deploy step: Sprig remembers it for that repository on that computer, and `.release.json` stays as it is.
+- Targets are typed so others can be added later. Publishing to GitHub or GitLab releases (through `gh` / `glab`) or to Bitbucket Downloads (through its REST API) would each be a new `type`, run after the push step because they need the tag on the server. Today a target of an unknown type is listed but can't be ticked.
+- deploytool's `.releaser` is read when a repository has no `.release.json`.
+
+**AI drafts** are set up under **Settings → Release notes AI**. Claude is the only provider so far; others can be added behind the same setting. Sprig calls the Claude API with the first credential it finds: an API key typed in Settings (saved unencrypted in Sprig's settings file), the `ANTHROPIC_API_KEY` environment variable, or a sign-in made with the `ant` command-line tool (`ant auth login`, a Claude Console account). A Claude Team or Pro subscription on claude.ai doesn't include API access; API use is billed through the Console. The model defaults to `claude-opus-5-5`.
 
 ## Design
 

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'git/models.dart';
 import 'git/repository.dart';
 import 'graph/lanes.dart';
+import 'release/config.dart';
 
 /// Pseudo hash used for the "uncommitted changes" row at the top of the log.
 const workTreeId = '__worktree__';
@@ -38,6 +39,12 @@ class RepoController extends ChangeNotifier {
   List<StashEntry> stashes = [];
   List<String> remotes = [];
   List<FileChange> workingChanges = [];
+
+  /// True when the repo has release settings (`.release.json`), which shows the Release button.
+  bool hasRelease = false;
+
+  /// Commits since the last release tag, merges left out; null without settings or a tag.
+  int? unreleased;
 
   // View options (like TortoiseGit's log "View" / "Walk behavior" menus)
   LogScope scope = LogScope.all;
@@ -226,6 +233,8 @@ class RepoController extends ChangeNotifier {
       workingChanges = results[3] as List<FileChange>;
       var log = results[4] as List<Commit>;
       remotes = results[5] as List<String>;
+      hasRelease = ReleaseConfig.existsIn(repo.path);
+      unreleased = hasRelease ? await _unreleasedCount() : null;
       hasMore = log.length > limit;
       if (hasMore) log = log.sublist(0, limit);
       commits = log;
@@ -515,6 +524,12 @@ class RepoController extends ChangeNotifier {
   }
 
   /// Runs a quick mutating git command, reporting errors and refreshing after.
+  Future<int?> _unreleasedCount() async {
+    final tag = (await repo.run(['describe', '--tags', '--abbrev=0', '--match', '*[0-9]*.[0-9]*.[0-9]*'], allowFail: true)).trim();
+    if (tag.isEmpty || tag.contains(' ')) return null;
+    return int.tryParse((await repo.run(['rev-list', '--count', '--no-merges', '$tag..HEAD'], allowFail: true)).trim());
+  }
+
   Future<bool> runOp(String label, Future<void> Function() fn, {String? success}) async {
     busy = label;
     _notify();

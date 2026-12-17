@@ -551,7 +551,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   Future<void> _editSettings() async {
-    final rows = await showSettingsDialog(context, sidebarMaxRows: _sidebarMaxRows);
+    final rows = await showSettingsDialog(context, sidebarMaxRows: _sidebarMaxRows, prefs: widget.prefs);
     if (rows == null) return;
     setState(() => _sidebarMaxRows = rows);
     widget.prefs.setInt('sidebarMaxRows', rows);

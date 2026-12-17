@@ -1,0 +1,500 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sprig/git/repository.dart';
+import 'package:sprig/main.dart';
+import 'package:sprig/release/ai.dart';
+import 'package:sprig/release/config.dart';
+import 'package:sprig/release/notes.dart';
+import 'package:sprig/release/runner.dart';
+import 'package:sprig/release/targets.dart';
+
+/// The Release view: `.release.json`, notes, version, tag, build, deploy and push.
+void main() {
+  Future<String> git(String dir, List<String> args) async {
+    final r = await Process.run('git', args, workingDirectory: dir);
+    if (r.exitCode != 0) fail('git ${args.join(' ')}: ${r.stderr}');
+    return (r.stdout as String).trim();
+  }
+
+  /// A repo with v0.1.0 tagged, then a feature and a fix after it.
+  Future<Directory> released({Map<String, Object?>? config}) async {
+    final d = await Directory.systemTemp.createTemp('sprig_release');
+    addTearDown(() => d.delete(recursive: true).catchError((_) => d));
+    await git(d.path, ['init', '-q', '-b', 'main']);
+    await git(d.path, ['config', 'user.name', 'Tester']);
+    await git(d.path, ['config', 'user.email', 'tester@example.com']);
+    File(p.join(d.path, 'pubspec.yaml')).writeAsStringSync('name: demo\nversion: 0.1.0+1\n');
+    if (config != null) File(p.join(d.path, '.release.json')).writeAsStringSync(jsonEncode(config));
+    await git(d.path, ['add', '-A']);
+    await git(d.path, ['commit', '-q', '-m', 'first']);
+    await git(d.path, ['tag', 'v0.1.0']);
+    File(p.join(d.path, 'a.txt')).writeAsStringSync('a');
+    await git(d.path, ['add', '-A']);
+    await git(d.path, ['commit', '-q', '-m', 'feat(tabs): pin a tab', '-m', 'Pinned tabs can\'t be closed by accident.']);
+    File(p.join(d.path, 'b.txt')).writeAsStringSync('b');
+    await git(d.path, ['add', '-A']);
+    await git(d.path, ['commit', '-q', '-m', 'fix: crash on empty repo']);
+    return d;
+  }
+
+  const pubspecVersion = {'path': 'pubspec.yaml', 'pattern': r'^version:\s*([^+\s]+)'};
+
+  group('ReleaseConfig', () {
+    test('reads the targets, build commands and artifacts of .release.json', () {
+      final c = ReleaseConfig.fromJson({
+        'build': {'windows': 'build.cmd', 'linux': './build.sh'},
+        'releaseBranches': ['main'],
+        'versionFile': pubspecVersion,
+        'artifacts': [
+          {'source': 'dist/*.zip', 'suffix': 'win', 'platform': 'windows'},
+          {'source': 'dist/*.tar.gz', 'suffix': 'linux', 'platform': 'linux'},
+          {'source': 'README.md'},
+        ],
+        'targets': [
+          {'type': 'folder', 'name': 'Drive', 'path': 'G:/Releases', 'enabled': false},
+        ],
+        'notesInstructions': ['Plain words'],
+      });
+      expect(c.buildFor('windows'), 'build.cmd');
+      expect(c.buildFor('linux'), './build.sh');
+      expect(c.buildFor('macos'), isNull);
+      expect(c.artifactsFor('windows').map((a) => a.source), ['dist/*.zip', 'README.md']);
+      final t = c.targets.single;
+      expect((t.type, t.name, t.enabled, t.options['path']), ('folder', 'Drive', false, 'G:/Releases'));
+      expect(c.versionFile!.regExp.firstMatch('name: x\nversion: 1.2.3+4\n')!.group(1), '1.2.3');
+      expect(c.notesInstructions, ['Plain words']);
+    });
+
+    test('turns the older keys into a build for every platform and folder targets', () {
+      final c = ReleaseConfig.fromJson({
+        'buildCommand': 'make',
+        'localDeployPath': '_deploy/',
+        'deployToRemote': false,
+        'remoteDeployPath': r'\\server\share',
+      });
+      expect(c.buildFor('linux'), 'make');
+      expect([for (final t in c.targets) '${t.name}:${t.enabled}:${t.options['path']}'], ['Local:true:_deploy/', r'Remote:false:\\server\share']);
+    });
+
+    test("reads deploytool's .releaser when there is no .release.json", () async {
+      final d = await Directory.systemTemp.createTemp('sprig_releaser');
+      addTearDown(() => d.delete(recursive: true));
+      File(p.join(d.path, '.releaser')).writeAsStringSync(
+        jsonEncode({
+          'buildInstructions': 'build.bat',
+          'executablePath': 'out/app.exe',
+          'primaryArtifactSuffix': 'win',
+          'artifactCount': 2,
+          'additionalArtifacts': [
+            {'sourcePath': 'out/app.pdb', 'suffix': 'symbols'},
+          ],
+          'localDeployPath': '_deploy',
+          'remoteDeployPath': '',
+          'deployNameConfig': {'includeDate': false},
+        }),
+      );
+      expect(ReleaseConfig.existsIn(d.path), isTrue);
+      final c = (await ReleaseConfig.load(d.path))!;
+      expect(c.source, '.releaser');
+      expect(c.buildFor('windows'), 'build.bat');
+      expect([for (final a in c.artifacts) '${a.source}:${a.suffix}'], ['out/app.exe:win', 'out/app.pdb:symbols']);
+      expect(c.targets.single.options['path'], '_deploy');
+      expect(c.deployName.includeDate, isFalse);
+    });
+
+    test('names the file when it is not valid JSON', () async {
+      final d = await Directory.systemTemp.createTemp('sprig_badjson');
+      addTearDown(() => d.delete(recursive: true));
+      File(p.join(d.path, '.release.json')).writeAsStringSync('{ nope');
+      expect(() => ReleaseConfig.load(d.path), throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('.release.json'))));
+      expect(await ReleaseConfig.load((await Directory.systemTemp.createTemp('sprig_none')).path), isNull);
+    });
+  });
+
+  group('notes', () {
+    final commits = [
+      ReleaseCommit(hash: 'a' * 40, subject: 'feat(tabs): pin a tab'),
+      ReleaseCommit(hash: 'b' * 40, subject: 'fix: crash on empty repo'),
+      ReleaseCommit(hash: 'c' * 40, subject: 'Tidy the toolbar'),
+      ReleaseCommit(hash: 'd' * 40, subject: 'feat!: new settings file'),
+    ];
+
+    test('parses conventional commits', () {
+      final c = commits.first;
+      expect((c.type, c.scope, c.summary, c.breaking), ('feat', 'tabs', 'Pin a tab', false));
+      expect(commits.last.breaking, isTrue);
+      expect(commits[2].type, isNull);
+      expect(ReleaseCommit(hash: 'e', subject: 'chore(release): bump version to 1.0.0').userFacing, isFalse);
+      expect(ReleaseCommit(hash: 'e', subject: 'ci: cache flutter').userFacing, isFalse);
+      expect(commits.first.userFacing, isTrue);
+    });
+
+    test('groups commits by type, breaking changes first', () {
+      expect(
+        groupedNotes('Demo 0.2.0', commits, date: '17 December 2026'),
+        '# Demo 0.2.0\n\n17 December 2026\n\n'
+        '## Breaking changes\n\n- New settings file\n\n'
+        '## New\n\n- Pin a tab\n\n'
+        '## Fixes\n\n- Crash on empty repo\n\n'
+        '## Other changes\n\n- Tidy the toolbar\n',
+      );
+    });
+
+    test('the AI prompt carries the commits and the project\'s instructions', () {
+      expect(notesSystemPrompt(['Readers are installers']), contains('- Readers are installers'));
+      final prompt = notesPrompt(
+        title: 'Demo 0.2.0',
+        date: 'today',
+        commits: [ReleaseCommit(hash: 'a' * 40, subject: 'feat: x', body: 'line one\nline two')],
+      );
+      expect(prompt, contains('- aaaaaaa feat: x\n  line one\n  line two'));
+    });
+
+    test('versions parse and bump', () {
+      final v = Version.parse('v1.2.3')!;
+      expect('${v.bumpPatch()} ${v.bumpMinor()} ${v.bumpMajor()}', 'v1.2.4 v1.3.0 v2.0.0');
+      expect(v.number, '1.2.3');
+      expect(Version.parse('release-1'), isNull);
+    });
+  });
+
+  group('files', () {
+    test('glob patterns', () {
+      expect(globToRegExp('dist/sprig-*-windows-x64.zip').hasMatch('dist/sprig-0.2.2-windows-x64.zip'), isTrue);
+      expect(globToRegExp('dist/*.zip').hasMatch('dist/sub/a.zip'), isFalse);
+      expect(globToRegExp('build/**/app.exe').hasMatch('build/app.exe'), isTrue);
+      expect(globToRegExp('build/**/app.exe').hasMatch('build/x/y/app.exe'), isTrue);
+      expect(globToRegExp('pubspec.lock').hasMatch('pubspec.lock'), isTrue);
+      expect(globToRegExp('linux/').hasMatch('linux/flutter/a.cc'), isTrue);
+    });
+
+    test('finds files and names them for the release', () async {
+      final d = await Directory.systemTemp.createTemp('sprig_glob');
+      addTearDown(() => d.delete(recursive: true));
+      File(p.join(d.path, 'dist', 'x', 'app.tar.gz'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('t');
+      File(p.join(d.path, 'dist', 'app.zip')).writeAsStringSync('z');
+      expect((await findFiles(d.path, 'dist/**/*.tar.gz')).map((f) => p.basename(f.path)), ['app.tar.gz']);
+      expect((await findFiles(d.path, 'dist/*.zip')).length, 1);
+      expect(await findFiles(d.path, 'nowhere/*.zip'), isEmpty);
+      final tgz = File(p.join(d.path, 'dist', 'x', 'app.tar.gz'));
+      expect(ReleaseRunner.artifactName('demo-v1.0.0', const ReleaseArtifact(source: '', suffix: 'linux-x64'), tgz), 'demo-v1.0.0-linux-x64.tar.gz');
+      expect(ReleaseRunner.artifactName('demo', const ReleaseArtifact(source: ''), File('a.zip')), 'demo.zip');
+    });
+
+    test('folder paths expand ~ and environment variables', () {
+      final env = {'HOME': '/home/me', 'USERPROFILE': r'C:\Users\me', 'DRIVE': 'G:'};
+      expect(expandPath(r'%DRIVE%\Releases', environment: env), r'G:\Releases');
+      expect(expandPath(r'${DRIVE}/x', environment: env), 'G:/x');
+      expect(expandPath('~/rel', environment: env), '${Platform.isWindows ? r'C:\Users\me' : '/home/me'}/rel');
+    });
+  });
+
+  group('ReleaseRunner', () {
+    test('gathers the commits since the last tag and suggests the next version', () async {
+      final d = await released(config: {'versionFile': pubspecVersion});
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      final f = await r.gather();
+      expect(f.lastTag, 'v0.1.0');
+      expect(f.headTag, isNull);
+      expect(f.branch, 'main');
+      expect(f.commits.map((c) => c.subject), ['feat(tabs): pin a tab', 'fix: crash on empty repo']);
+      expect(f.commits.first.body, "Pinned tabs can't be closed by accident.");
+      expect(f.fileVersion, '0.1.0');
+      expect('${r.suggestVersion(f)}', 'v0.2.0', reason: 'a feature moves the minor number');
+
+      final checks = r.checks(f, tag: 'v0.2.0');
+      expect(checks.where((c) => c.level == CheckLevel.error), isEmpty);
+      expect(checks.map((c) => c.text), contains('pubspec.yaml says 0.1.0, not 0.2.0. Update it in the Version step.'));
+      expect(checks.map((c) => c.text), contains('No remote to push the tag to.'));
+    });
+
+    test('reports uncommitted changes, except allowed ones', () async {
+      final d = await released(
+        config: {
+          'allowedDirtyPaths': ['notes/**'],
+        },
+      );
+      File(p.join(d.path, 'a.txt')).writeAsStringSync('changed');
+      File(p.join(d.path, 'notes', 'n.md'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('n');
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      expect((await r.gather()).dirty, ['a.txt']);
+    });
+
+    test('commits the version file, then tags with the notes kept as written', () async {
+      final d = await released(config: {'versionFile': pubspecVersion});
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      await r.commitFileVersion('0.2.0');
+      expect(File(p.join(d.path, 'pubspec.yaml')).readAsStringSync(), 'name: demo\nversion: 0.2.0+1\n');
+      expect(await git(d.path, ['log', '-1', '--format=%s']), 'chore(release): bump version to 0.2.0');
+      expect(await git(d.path, ['status', '--porcelain']), isEmpty);
+
+      const notes = '# Demo 0.2.0\n\n## New\n\n- Pin a tab\n';
+      await r.createTag('v0.2.0', notes);
+      expect(await git(d.path, ['cat-file', '-t', 'v0.2.0']), 'tag', reason: 'annotated');
+      expect(await git(d.path, ['tag', '-l', '--format=%(contents)', 'v0.2.0']), notes.trim(), reason: 'Markdown headings are not comments');
+      expect(await r.tagAt('HEAD'), 'v0.2.0');
+      final f = await r.gather();
+      expect((f.headTag, f.lastTag), ('v0.2.0', 'v0.1.0'));
+      expect(f.commits.length, 3, reason: 'this release still runs from v0.1.0');
+
+      final sha = await git(d.path, ['rev-parse', '--short', 'HEAD']);
+      expect(await r.deployName(now: DateTime(2026, 12, 7)), '${p.basename(d.path)}-v0.2.0-0-main-$sha-20261207');
+    });
+
+    test('runs the build command and passes on its output and exit code', () async {
+      final d = await released(
+        config: {
+          'build': Platform.isWindows ? 'echo building "with quotes" & exit /b 3' : 'echo building "with quotes"; exit 3',
+        },
+      );
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      final lines = <String>[];
+      expect(await r.build(lines.add), 3);
+      expect(lines.join('\n'), contains(Platform.isWindows ? 'building "with quotes"' : 'building with quotes'));
+      expect(r.building, isFalse);
+    });
+
+    test('a folder target copies the files and the notes', () async {
+      final d = await Directory.systemTemp.createTemp('sprig_deploy');
+      addTearDown(() => d.delete(recursive: true));
+      final src = File(p.join(d.path, 'app.zip'))..writeAsStringSync('zip');
+      final target = DeployTarget.create(const TargetConfig(type: 'folder', name: 'Local', options: {'path': 'out/rel'}), d.path);
+      expect(target.problem, isNull);
+      final log = <String>[];
+      await target.deploy(ReleaseBundle(files: {src: 'demo-v1-win.zip'}, notesFileName: 'demo-v1_notes.md', notes: '# Notes'), log.add);
+      expect(File(p.join(d.path, 'out', 'rel', 'demo-v1-win.zip')).readAsStringSync(), 'zip');
+      expect(File(p.join(d.path, 'out', 'rel', 'demo-v1_notes.md')).readAsStringSync(), '# Notes');
+      expect(log, ['Local: demo-v1-win.zip', 'Local: demo-v1_notes.md']);
+
+      expect(DeployTarget.create(const TargetConfig(type: 'folder', name: 'Drive'), d.path).problem, contains('No folder'));
+      expect(DeployTarget.create(const TargetConfig(type: 'github', name: 'GitHub'), d.path).problem, contains('"github"'));
+      expect(
+        (DeployTarget.create(
+                  const TargetConfig(type: 'folder', name: 'D', options: {'path': 'x'}),
+                  d.path,
+                  pathOverride: 'y',
+                )
+                as FolderTarget)
+            .folder,
+        p.join(d.path, 'y'),
+      );
+    });
+
+    test('pushes the branch and the tag together', () async {
+      final d = await released(config: {});
+      final bare = await Directory.systemTemp.createTemp('sprig_remote');
+      addTearDown(() => bare.delete(recursive: true).catchError((_) => bare));
+      await git(bare.path, ['init', '-q', '--bare']);
+      await git(d.path, ['remote', 'add', 'origin', bare.path]);
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      await r.createTag('v0.2.0', '# Notes');
+      expect(await r.push('origin', 'main', 'v0.2.0', (_) {}), 0);
+      expect(await git(bare.path, ['rev-parse', 'main']), await git(d.path, ['rev-parse', 'HEAD']));
+      expect(await git(bare.path, ['cat-file', '-t', 'v0.2.0']), 'tag');
+    });
+  });
+
+  group('ClaudeNotesWriter', () {
+    late HttpServer server;
+    late Map<String, String> headers;
+    late Map<String, dynamic> body;
+    late int status;
+    late Object reply;
+
+    HttpOverrides? testOverrides;
+    setUp(() async {
+      // flutter_test answers every HTTP request with a 400; let these reach the local server.
+      testOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) async {
+        headers = {
+          for (final h in ['x-api-key', 'authorization', 'anthropic-version', 'anthropic-beta']) h: req.headers.value(h) ?? '',
+        };
+        body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+        req.response
+          ..statusCode = status
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode(reply));
+        await req.response.close();
+      });
+      status = 200;
+    });
+    tearDown(() async {
+      await server.close(force: true);
+      HttpOverrides.global = testOverrides;
+    });
+
+    ClaudeNotesWriter writer({String apiKey = '', Map<String, String> env = const {}, String? token}) => ClaudeNotesWriter(
+      apiKey: apiKey,
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/v1/messages'),
+      environment: env,
+      antToken: () async => token,
+    );
+
+    test('sends the model, effort and fallbacks, and returns the text', () async {
+      reply = {
+        'stop_reason': 'end_turn',
+        'content': [
+          {'type': 'thinking', 'thinking': ''},
+          {'type': 'text', 'text': '# Demo 0.2.0\n\n- Pin a tab'},
+        ],
+      };
+      final out = await writer(apiKey: 'sk-test').write(system: 'sys', prompt: 'commits');
+      expect(out, '# Demo 0.2.0\n\n- Pin a tab');
+      expect(headers['x-api-key'], 'sk-test');
+      expect(headers['anthropic-version'], ClaudeNotesWriter.apiVersion);
+      expect(headers['anthropic-beta'], 'server-side-fallback-2026-07-01');
+      expect(body['model'], 'claude-opus-5-5');
+      expect(body['fallbacks'], 'default');
+      expect(body['output_config'], {'effort': 'medium'});
+      expect(body['system'], 'sys');
+      expect(body['messages'], [
+        {'role': 'user', 'content': 'commits'},
+      ]);
+      expect(body.containsKey('thinking'), isFalse, reason: 'Opus 5.5 thinks adaptively by default');
+    });
+
+    test('uses ANTHROPIC_API_KEY, then an ant sign-in, and says when there is neither', () async {
+      reply = {
+        'stop_reason': 'end_turn',
+        'content': [
+          {'type': 'text', 'text': 'ok'},
+        ],
+      };
+      await writer(env: {'ANTHROPIC_API_KEY': 'sk-env'}).write(system: '', prompt: '');
+      expect(headers['x-api-key'], 'sk-env');
+      await writer(token: 'tok').write(system: '', prompt: '');
+      expect((headers['x-api-key'], headers['authorization']), ('', 'Bearer tok'));
+      expect(
+        () => writer().write(system: '', prompt: ''),
+        throwsA(isA<NotesWriterException>().having((e) => e.message, 'message', contains('ant auth login'))),
+      );
+    });
+
+    test('reports refusals and API errors in plain words', () async {
+      reply = {'stop_reason': 'refusal', 'content': <Object>[]};
+      await expectLater(
+        writer(apiKey: 'k').write(system: '', prompt: ''),
+        throwsA(isA<NotesWriterException>().having((e) => e.message, 'message', contains('declined'))),
+      );
+      status = 401;
+      reply = {
+        'type': 'error',
+        'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'},
+      };
+      await expectLater(
+        writer(apiKey: 'k').write(system: '', prompt: ''),
+        throwsA(isA<NotesWriterException>().having((e) => e.message, 'message', 'Claude returned 401: invalid x-api-key')),
+      );
+    });
+
+    test('AI settings round-trip and pick the writer', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      expect(AiSettings.load(prefs).writer(), isNull);
+      await const AiSettings(provider: 'claude', apiKey: ' sk ').save(prefs);
+      final s = AiSettings.load(prefs);
+      expect((s.provider, s.apiKey, s.effectiveModel), ('claude', 'sk', 'claude-opus-5-5'));
+      expect(s.writer(), isA<ClaudeNotesWriter>());
+    });
+  });
+
+  group('Release dialog', () {
+    Future<void> settle(WidgetTester tester, {int rounds = 8}) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      for (var i = 0; i < rounds; i++) {
+        await Future.delayed(const Duration(milliseconds: 50));
+        await tester.pump();
+      }
+    }
+
+    Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      await tester.pump();
+      while (!done() && DateTime.now().isBefore(deadline)) {
+        await Future.delayed(const Duration(milliseconds: 50));
+        await tester.pump();
+      }
+      await settle(tester);
+    }
+
+    Future<void> click(WidgetTester tester, Finder f) async {
+      await tester.tap(f);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('shows the Release button for repos with settings and walks through to the tag', (tester) async {
+      await tester.runAsync(() async {
+        final withConfig = await released(
+          config: {
+            'versionFile': pubspecVersion,
+            'instructions': ['Check the changelog'],
+          },
+        );
+        final without = await released();
+        tester.view.physicalSize = const Size(2400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({
+          'open': [withConfig.path, without.path],
+          'active': 0,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        await tester.pumpWidget(SprigApp(prefs: prefs));
+        final rocket = find.byIcon(Icons.rocket_launch_outlined);
+        await waitFor(tester, () => rocket.evaluate().isNotEmpty);
+        expect(rocket, findsOneWidget);
+        expect(find.text('2'), findsWidgets, reason: 'two commits since v0.1.0 on the badge');
+
+        await click(tester, find.ancestor(of: rocket, matching: find.byType(TextButton)));
+        await waitFor(tester, () => find.text('Before you release').evaluate().isNotEmpty);
+        expect(find.text('Check the changelog'), findsOneWidget);
+        expect(find.textContaining('pubspec.yaml says 0.1.0, not 0.2.0'), findsOneWidget);
+
+        await click(tester, find.text('Next: version'));
+        expect(find.widgetWithText(TextField, 'v0.2.0'), findsOneWidget);
+        await click(tester, find.text('Set pubspec.yaml to 0.2.0 and commit'));
+        await waitFor(tester, () => find.textContaining('pubspec.yaml says 0.2.0.').evaluate().isNotEmpty);
+        expect(await git(withConfig.path, ['log', '-1', '--format=%s']), 'chore(release): bump version to 0.2.0');
+
+        await click(tester, find.text('Next: release notes'));
+        final notes = tester.widget<TextField>(find.byWidgetPredicate((w) => w is TextField && w.expands)).controller!.text;
+        expect(notes, startsWith('# Sprig_release'));
+        expect(notes, contains('## New\n\n- Pin a tab'));
+        expect(notes, isNot(contains('bump version')), reason: 'the version bump starts unticked');
+
+        await click(tester, find.text('Next: tag'));
+        await click(tester, find.text('Create tag v0.2.0'));
+        await waitFor(tester, () => find.text('Delete tag v0.2.0').evaluate().isNotEmpty);
+        expect(await git(withConfig.path, ['tag', '-l', '--format=%(contents)', 'v0.2.0']), contains('- Pin a tab'));
+
+        // Closing before the push offers to delete the tag again.
+        await click(tester, find.byTooltip('Close').last);
+        await waitFor(tester, () => find.text('Keep tag v0.2.0?').evaluate().isNotEmpty);
+        await click(tester, find.text('Delete tag'));
+        await waitFor(tester, () => find.text('Before you release').evaluate().isEmpty);
+        expect(await git(withConfig.path, ['tag', '-l', 'v0.2.0']), isEmpty);
+
+        // The other repo has no release settings, so no Release button.
+        await click(tester, find.text(p.basename(without.path)).first);
+        await waitFor(tester, () => rocket.evaluate().isEmpty);
+        expect(rocket, findsNothing);
+
+        await tester.pumpWidget(const SizedBox());
+        await settle(tester, rounds: 40);
+      });
+    });
+  });
+}

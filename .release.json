@@ -1,20 +1,25 @@
 {
-  "buildCommand": "powershell -ExecutionPolicy Bypass -File scripts\\package_windows.ps1",
+  "build": {
+    "windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\package_windows.ps1",
+    "linux": "bash scripts/package_linux.sh"
+  },
   "releaseBranches": ["main"],
   "allowedDirtyPaths": [],
+  "versionFile": { "path": "pubspec.yaml", "pattern": "^version:\\s*([^+\\s]+)" },
   "artifacts": [
-    { "source": "dist/sprig-*-windows-x64.zip", "suffix": "windows-x64", "description": "Portable Windows x64 zip: unzip and run sprig.exe" }
+    { "source": "dist/sprig-*-windows-x64.zip", "suffix": "windows-x64", "platform": "windows", "description": "Portable Windows x64 zip: unzip and run sprig.exe" },
+    { "source": "dist/sprig-*-linux-x64.tar.gz", "suffix": "linux-x64", "platform": "linux", "description": "Linux x64 tarball with install.sh" }
   ],
-  "localDeployPath": "_deploy/",
-  "deployToRemote": false,
-  "remoteDeployPath": "",
   "deployName": { "includeTag": true, "includeCommitCount": true, "includeBranch": true, "includeShortSha": true, "includeDate": true },
-  "instructions": [
-    "Flutter 3.38+ must be on PATH (check with 'flutter --version'; its install folder differs between machines), plus Visual Studio 2022 with 'Desktop development with C++'.",
-    "The version comes from 'version:' in pubspec.yaml, not from the tag. Before tagging, check it matches (v0.2.0 needs version: 0.2.0+N); if not, bump it in a commit first, or the zip name and sprig.exe's file version will be wrong.",
-    "flutter pub get rewrites the generated plugin files under linux/, macos/ and windows/ with LF line endings, so git shows them modified with no content change; restore them with git checkout.",
-    "Only the Windows package is built here; the Linux package (scripts/package_linux.sh) has to be built on Linux.",
-    "Close any sprig.exe running from dist\\ first; the script deletes and recreates its folder there."
+  "targets": [
+    { "type": "folder", "name": "Local", "path": "_deploy/" },
+    { "type": "folder", "name": "Shared drive", "path": "", "enabled": false }
   ],
-  "notesInstructions": ["Readers are people installing Sprig on Windows: describe what changed in the app, not in the code."]
+  "instructions": [
+    "Flutter 3.38+ and Visual Studio 2022 with 'Desktop development with C++' are installed (Windows); the build script finds Flutter even when it isn't on PATH.",
+    "The version comes from 'version:' in pubspec.yaml, not from the tag. The Version step offers to update and commit it.",
+    "flutter pub get rewrites pubspec.lock and the generated plugin files under linux/, macos/ and windows/; restore them with git checkout after the build.",
+    "Each platform's package is built on that platform: run the release on Linux too for the Linux tarball."
+  ],
+  "notesInstructions": ["Readers are people installing Sprig on Windows and Linux: describe what changed in the app, not in the code."]
 }

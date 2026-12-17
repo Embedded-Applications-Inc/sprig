@@ -6,6 +6,7 @@ import '../repo_controller.dart';
 import 'actions.dart';
 import 'commit_list.dart';
 import 'details_panel.dart';
+import 'release_dialog.dart';
 import 'sidebar.dart';
 import 'split.dart';
 import 'search_options.dart';
@@ -189,6 +190,16 @@ class _RepoPageState extends State<RepoPage> {
           tool(Icons.check_circle_outline, 'Commit', 'Commit changes (Ctrl+K)', actions.commit, badge: c.workingChanges.length),
           tool(Icons.inventory_2_outlined, 'Stash', 'Stash local changes', actions.stash),
           tool(Icons.call_split, 'Branch', 'Create a branch at HEAD', () => actions.createBranch('HEAD', c.state.currentBranch ?? 'HEAD')),
+          if (c.hasRelease) ...[
+            const VerticalDivider(indent: 12, endIndent: 12),
+            tool(
+              Icons.rocket_launch_outlined,
+              'Release',
+              c.unreleased == null ? 'Tag, build and deploy a release' : 'Tag, build and deploy a release (${c.unreleased} commits since the last one)',
+              () => showReleaseDialog(context, c),
+              badge: c.unreleased,
+            ),
+          ],
           const Spacer(),
           SizedBox(
             width: winW < 1450 ? 250 : 320,
