@@ -298,6 +298,43 @@ void main() {
       expect(r.building, isFalse);
     });
 
+    test('keeps colour codes in the build output, drops other escapes, and passes the environment', () async {
+      final d = await released(
+        config: {
+          'build': Platform.isWindows
+              ? 'type out.txt & echo number %SPRIG_BUILD_NUMBER% %FORCE_COLOR%'
+              : r'cat out.txt; echo number $SPRIG_BUILD_NUMBER $FORCE_COLOR',
+        },
+      );
+      File(p.join(d.path, 'out.txt')).writeAsStringSync('\x1B[2K\x1B[1G\x1B[32mgreen\x1B[0m\n\x1B]0;title\x07\x1B[?25l\n');
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      final lines = <String>[];
+      expect(await r.build(lines.add, environment: {'SPRIG_BUILD_NUMBER': '7'}), 0);
+      expect(lines.map((l) => l.trim()), ['\x1B[32mgreen\x1B[0m', 'number 7 1'], reason: 'a line of only escapes is left out');
+    });
+
+    test('an intermediate build counts from the last release and lists what it holds', () async {
+      final d = await released(config: {});
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      File(p.join(d.path, 'a.txt')).writeAsStringSync('changed');
+      final f = await r.gather();
+      expect(r.intermediateBase(f), 'v0.1.0');
+      expect(r.intermediateChecks(f).map((c) => c.text), [
+        'Builds ${f.shortHash} on main, 2 commits after v0.1.0.',
+        '1 uncommitted change will be in the build: a.txt.',
+        'No build command for ${Platform.operatingSystem}, so there is nothing to build.',
+      ]);
+      expect(r.intermediateChecks(f).last.level, CheckLevel.error);
+
+      expect(await r.deployName(now: DateTime(2026, 12, 7), version: 'v0.1.0.3'), '${p.basename(d.path)}-v0.1.0.3-2-main-${f.shortHash}-20261207');
+
+      final notes = intermediateNotes('Demo 0.1.0.3', f, base: 'v0.1.0', date: '7 December 2026');
+      expect(notes, startsWith('# Demo 0.1.0.3 (intermediate build)\n\nBuilt 7 December 2026 from ${f.shortHash} on main with 1 uncommitted change.'));
+      expect(notes, contains('## Commits since v0.1.0\n\n- '));
+      expect(notes, contains('fix: crash on empty repo'));
+      expect(notes, endsWith('## Uncommitted changes\n\n- a.txt\n'));
+    });
+
     test('a folder target copies the files and the notes', () async {
       final d = await Directory.systemTemp.createTemp('sprig_deploy');
       addTearDown(() => d.delete(recursive: true));
@@ -527,6 +564,74 @@ void main() {
         await waitFor(tester, () => rocket.evaluate().isEmpty);
         expect(rocket, findsNothing);
 
+        await tester.pumpWidget(const SizedBox());
+        await settle(tester, rounds: 40);
+      });
+    });
+
+    testWidgets('an intermediate build is built, numbered and deployed without a tag', (tester) async {
+      await tester.runAsync(() async {
+        final repo = await released(
+          config: {
+            'build': Platform.isWindows
+                ? r'mkdir dist 2>nul & > dist\app.zip echo built %SPRIG_BUILD_NUMBER%'
+                : r'mkdir -p dist && echo built $SPRIG_BUILD_NUMBER > dist/app.zip',
+            'artifacts': [
+              {'source': 'dist/*.zip', 'suffix': 'win'},
+            ],
+            'targets': [
+              {'type': 'folder', 'name': 'Local', 'path': 'out/'},
+            ],
+          },
+        );
+        tester.view.physicalSize = const Size(2400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({
+          'open': [repo.path],
+          'active': 0,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        await tester.pumpWidget(SprigApp(prefs: prefs));
+        final rocket = find.byIcon(Icons.rocket_launch_outlined);
+        await waitFor(tester, () => rocket.evaluate().isNotEmpty);
+        await click(tester, find.ancestor(of: rocket, matching: find.byType(TextButton)));
+        await waitFor(tester, () => find.text('Before you release').evaluate().isNotEmpty);
+
+        await click(tester, find.text('Intermediate build'));
+        expect(find.text('Before you build'), findsOneWidget);
+        expect(find.textContaining('as v0.1.0.1, without changing the version'), findsOneWidget);
+        expect(find.text('Next: build'), findsOneWidget, reason: 'no version, notes or tag steps');
+
+        await click(tester, find.text('Next: build'));
+        expect(find.text('Next: deploy'), findsOneWidget);
+        expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Next: deploy')).onPressed, isNull, reason: 'not built yet');
+        await click(tester, find.text('Run build'));
+        await waitFor(tester, () => find.text('Build finished.').evaluate().isNotEmpty);
+        expect(find.textContaining('Built v0.1.0.1. Running it again makes v0.1.0.2.'), findsOneWidget);
+        expect(
+          [
+            for (final k in prefs.getKeys())
+              if (k.startsWith('intermediateBuild:')) '${k.split(':').last} ${prefs.getInt(k)}',
+          ],
+          ['v0.1.0 1'],
+        );
+
+        await click(tester, find.text('Next: deploy'));
+        await waitFor(tester, () => find.textContaining('-v0.1.0.1-').evaluate().isNotEmpty);
+        expect(find.byTooltip('Open folder'), findsOneWidget);
+        await click(tester, find.ancestor(of: find.text('Deploy'), matching: find.byWidgetPredicate((w) => w is FilledButton)));
+        await waitFor(tester, () => find.text('Deployed.').evaluate().isNotEmpty);
+
+        final out = Directory(p.join(repo.path, 'out')).listSync().map((e) => p.basename(e.path)).toList()..sort();
+        expect(out, hasLength(2));
+        expect(out.first, matches(RegExp(r'-v0\.1\.0\.1-2-main-[0-9a-f]{7}-\d{8}-win\.zip$')));
+        expect(File(p.join(repo.path, 'out', out.first)).readAsStringSync().trim(), 'built 1');
+        expect(File(p.join(repo.path, 'out', out.last)).readAsStringSync(), contains('0.1.0.1 (intermediate build)'));
+        expect(await git(repo.path, ['tag', '-l']), 'v0.1.0', reason: 'nothing tagged');
+
+        await click(tester, find.text('Done'));
+        await waitFor(tester, () => find.text('Before you build').evaluate().isEmpty);
         await tester.pumpWidget(const SizedBox());
         await settle(tester, rounds: 40);
       });

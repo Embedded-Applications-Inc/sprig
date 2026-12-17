@@ -23,7 +23,9 @@ OUT="dist/${NAME}"
 # Build number = commits since the last v* release tag (0 on the tag itself), so
 # builds between releases are told apart in the title bar. Matches package_windows.ps1.
 DESCRIBE=$(git describe --tags --long --match 'v[0-9]*' --always)
-if [[ "$DESCRIBE" =~ -([0-9]+)-g[0-9a-f]+$ ]]; then BUILD="${BASH_REMATCH[1]}"; else BUILD=$(git rev-list --count HEAD); fi
+# Sprig's intermediate builds pass their own number instead.
+if [[ -n "${SPRIG_BUILD_NUMBER:-}" ]]; then BUILD="$SPRIG_BUILD_NUMBER"
+elif [[ "$DESCRIBE" =~ -([0-9]+)-g[0-9a-f]+$ ]]; then BUILD="${BASH_REMATCH[1]}"; else BUILD=$(git rev-list --count HEAD); fi
 echo "Build number $BUILD ($DESCRIBE)"
 
 flutter build linux --release --build-number "$BUILD" --suppress-analytics

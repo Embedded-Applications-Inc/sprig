@@ -201,13 +201,39 @@ class ReleaseRunner {
       }
     }
 
-    final build = config.buildFor();
-    add(
-      build == null ? CheckLevel.warning : CheckLevel.ok,
-      build == null ? 'No build command for ${Platform.operatingSystem}; the build step will be skipped.' : 'Build command: $build',
-    );
+    out.add(_buildCommandCheck(skipped: true));
     return out;
   }
+
+  /// Checks for an intermediate build, which is built and deployed without a tag or a push.
+  List<ReleaseCheck> intermediateChecks(ReleaseFacts f) {
+    if (f.headHash.isEmpty) return const [ReleaseCheck(CheckLevel.error, 'The repository has no commits yet.')];
+    final at = '${f.shortHash}${f.branch == null ? '' : ' on ${f.branch}'}';
+    final since = f.headTag != null
+        ? ', tagged ${f.headTag}'
+        : (f.lastTag == null ? '' : ', ${f.commits.length} commit${f.commits.length == 1 ? '' : 's'} after ${f.lastTag}');
+    final list = f.dirty.take(4).join(', ') + (f.dirty.length > 4 ? ' and ${f.dirty.length - 4} more' : '');
+    return [
+      ReleaseCheck(CheckLevel.ok, 'Builds $at$since.'),
+      ReleaseCheck(
+        CheckLevel.ok,
+        f.dirty.isEmpty ? 'No uncommitted changes.' : '${f.dirty.length} uncommitted change${f.dirty.length == 1 ? '' : 's'} will be in the build: $list.',
+      ),
+      _buildCommandCheck(skipped: false),
+    ];
+  }
+
+  ReleaseCheck _buildCommandCheck({required bool skipped}) {
+    final build = config.buildFor();
+    if (build != null) return ReleaseCheck(CheckLevel.ok, 'Build command: $build');
+    final os = Platform.operatingSystem;
+    return skipped
+        ? ReleaseCheck(CheckLevel.warning, 'No build command for $os; the build step will be skipped.')
+        : ReleaseCheck(CheckLevel.error, 'No build command for $os, so there is nothing to build.');
+  }
+
+  /// The release an intermediate build of [f] counts from: the tag on HEAD, else the last one.
+  String intermediateBase(ReleaseFacts f) => f.headTag ?? f.lastTag ?? '${config.tagPrefix}0.0.0';
 
   // ---------------------------------------------------------------- version file
 
@@ -244,12 +270,17 @@ class ReleaseRunner {
   Process? _build;
 
   /// Runs the build command in the repo root and streams its output. Returns the exit code.
-  Future<int> build(void Function(String line) onLine) async {
+  ///
+  /// Lines keep their ANSI colour codes; other escape sequences are removed.
+  /// [environment] is added to the command's environment.
+  Future<int> build(void Function(String line) onLine, {Map<String, String> environment = const {}}) async {
     final cmd = config.buildFor();
     if (cmd == null) throw StateError('No build command for ${Platform.operatingSystem}');
     // A build command names a script in the repo root, so make sure the shell looks there
     // (Windows skips the current folder when NoDefaultCurrentDirectoryInExePath is set).
     final env = Map.of(Platform.environment)..removeWhere((k, _) => k.toLowerCase() == 'nodefaultcurrentdirectoryinexepath');
+    // Tools leave out colour when their output isn't a terminal unless asked for it.
+    env.addAll({'FORCE_COLOR': '1', 'CLICOLOR_FORCE': '1', ...environment});
     File? script;
     final Process proc;
     if (Platform.isWindows) {
@@ -263,11 +294,13 @@ class ReleaseRunner {
     }
     _build = proc;
     unawaited(proc.stdin.close()); // a "pause" in the script sees end of input instead of hanging
-    final ansi = RegExp(r'\x1B\[[0-9;?]*[A-Za-z]');
+    // Colour codes (ending in m) stay; cursor movement, erasing and window titles go.
+    final control = RegExp(r'\x1B\[[0-9;?]*[A-Za-ln-z]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)');
+    final colour = RegExp(r'\x1B\[[0-9;:]*m');
     Future<void> pump(Stream<List<int>> s) => s.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).forEach((l) {
       for (final part in l.split('\r')) {
-        final clean = part.replaceAll(ansi, '');
-        if (clean.trim().isNotEmpty) onLine(clean);
+        final clean = part.replaceAll(control, '');
+        if (clean.replaceAll(colour, '').trim().isNotEmpty) onLine(clean);
       }
     });
     await Future.wait([pump(proc.stdout), pump(proc.stderr)]);
@@ -308,7 +341,9 @@ class ReleaseRunner {
   }
 
   /// The base of the deployed file names, sprig-v0.3.0-0-main-ab12cd3-20261217.
-  Future<String> deployName({DateTime? now}) async {
+  ///
+  /// [version] takes the place of the tag, for an intermediate build such as v0.3.0.4.
+  Future<String> deployName({DateTime? now, String? version}) async {
     final n = config.deployName;
     final tag = await tagAt('HEAD') ?? await _describe('HEAD');
     final count = tag == null ? null : (await repo.run(['rev-list', '--count', '$tag..HEAD'], allowFail: true)).trim();
@@ -318,7 +353,7 @@ class ReleaseRunner {
     String two(int v) => v.toString().padLeft(2, '0');
     final parts = [
       repo.name,
-      if (n.includeTag) tag ?? 'untagged',
+      if (n.includeTag || version != null) version ?? tag ?? 'untagged',
       if (n.includeCommitCount && count != null && count.isNotEmpty) count,
       if (n.includeBranch) branch ?? 'detached',
       if (n.includeShortSha) sha,
@@ -342,6 +377,30 @@ class ReleaseRunner {
   /// Pushes [branch] (when given) and [tag] to [remote] together.
   Future<int> push(String remote, String? branch, String tag, void Function(String) onLine) =>
       repo.stream(['push', '--progress', remote, if (branch != null) 'refs/heads/$branch', 'refs/tags/$tag'], onLine);
+}
+
+/// The notes deployed with an intermediate build: what it was built from, and what it has since [base].
+String intermediateNotes(String title, ReleaseFacts f, {required String base, required String date}) {
+  String s(int n) => n == 1 ? '' : 's';
+  // When HEAD is tagged, f.commits lead up to that tag rather than coming after it.
+  final commits = f.headTag != null ? const <ReleaseCommit>[] : f.commits;
+  final b = StringBuffer('# $title (intermediate build)\n\n');
+  b.write('Built $date from ${f.shortHash}${f.branch == null ? '' : ' on ${f.branch}'}');
+  if (f.dirty.isNotEmpty) b.write(' with ${f.dirty.length} uncommitted change${s(f.dirty.length)}');
+  b.write('. This is not a release: nothing was tagged or pushed.\n');
+  if (commits.isNotEmpty) {
+    b.write('\n## Commits since $base\n\n');
+    for (final c in commits) {
+      b.write('- ${c.shortHash} ${c.subject}\n');
+    }
+  }
+  if (f.dirty.isNotEmpty) {
+    b.write('\n## Uncommitted changes\n\n');
+    for (final path in f.dirty) {
+      b.write('- $path\n');
+    }
+  }
+  return b.toString();
 }
 
 /// Files under [root] whose path relative to it matches [pattern].
