@@ -79,6 +79,97 @@ class ReleaseConfig {
     return null;
   }
 
+  /// Keys this version of Sprig writes; others found in the file are kept as they are.
+  static const _keys = {
+    'build',
+    'releaseBranches',
+    'allowedDirtyPaths',
+    'versionFile',
+    'artifacts',
+    'deployName',
+    'targets',
+    'instructions',
+    'notesInstructions',
+    'tagPrefix',
+  };
+
+  /// Keys of the older format, replaced by [_keys] when the file is saved.
+  static const _oldKeys = {'buildCommand', 'localDeployPath', 'remoteDeployPath', 'deployToRemote', 'deployToLocal'};
+
+  Map<String, dynamic> toJson() {
+    final builds = {
+      for (final e in build.entries)
+        if (e.value.trim().isNotEmpty) e.key: e.value.trim(),
+    };
+    return {
+      if (builds.isNotEmpty) 'build': builds.length == 1 && builds.containsKey('any') ? builds['any'] : builds,
+      'releaseBranches': releaseBranches,
+      'allowedDirtyPaths': allowedDirtyPaths,
+      if (versionFile != null) 'versionFile': versionFile!.toJson(),
+      'artifacts': [for (final a in artifacts) a.toJson()],
+      'deployName': deployName.toJson(),
+      'targets': [for (final t in targets) t.toJson()],
+      'instructions': instructions,
+      'notesInstructions': notesInstructions,
+      if (tagPrefix != 'v') 'tagPrefix': tagPrefix,
+    };
+  }
+
+  /// Writes these settings to `.release.json` in [repoPath], keeping any keys
+  /// Sprig doesn't know about. Settings read from `.releaser` move to `.release.json`;
+  /// the `.releaser` file is left alone.
+  Future<void> save(String repoPath) async {
+    final file = File(p.join(repoPath, fileName));
+    var kept = <String, dynamic>{};
+    if (await file.exists()) {
+      try {
+        final old = jsonDecode(await file.readAsString());
+        if (old is Map<String, dynamic>) {
+          kept = {
+            for (final e in old.entries)
+              if (!_keys.contains(e.key) && !_oldKeys.contains(e.key)) e.key: e.value,
+          };
+        }
+      } on FormatException {
+        // An unreadable file is replaced.
+      }
+    }
+    await file.writeAsString('${const JsonEncoder.withIndent('  ').convert({...toJson(), ...kept})}\n');
+  }
+
+  /// Settings to start from in a repository that has none, from what is in it:
+  /// a version file it recognises, build.cmd / build.sh, and [branch] when it is main or master.
+  static Future<ReleaseConfig> suggest(String repoPath, {String? branch}) async {
+    bool has(String name) => File(p.join(repoPath, name)).existsSync();
+    VersionFile? version;
+    for (final v in knownVersionFiles) {
+      final f = File(p.join(repoPath, v.path));
+      if (await f.exists() && v.regExp.hasMatch(await f.readAsString())) {
+        version = v;
+        break;
+      }
+    }
+    return ReleaseConfig(
+      build: {
+        if (has('build.cmd')) 'windows': 'build.cmd',
+        if (has('build.sh')) 'linux': 'bash build.sh',
+      },
+      releaseBranches: [if (branch == 'main' || branch == 'master') branch!],
+      versionFile: version,
+      targets: const [
+        TargetConfig(type: 'folder', name: 'Local', options: {'path': '_deploy/'}),
+      ],
+    );
+  }
+
+  /// Version files Sprig recognises when it suggests settings.
+  static const knownVersionFiles = [
+    VersionFile(path: 'pubspec.yaml', pattern: r'^version:\s*([^+\s]+)'),
+    VersionFile(path: 'package.json', pattern: r'"version"\s*:\s*"([^"]+)"'),
+    VersionFile(path: 'Cargo.toml', pattern: r'^version\s*=\s*"([^"]+)"'),
+    VersionFile(path: 'CMakeLists.txt', pattern: r'project\([^)]*VERSION\s+([0-9.]+)'),
+  ];
+
   /// The build command for [platform] (defaults to this machine's).
   String? buildFor([String? platform]) {
     final cmd = build[platform ?? Platform.operatingSystem] ?? build['any'];
@@ -168,6 +259,8 @@ class VersionFile {
   factory VersionFile.fromJson(Map<String, dynamic> j) => VersionFile(path: '${j['path'] ?? ''}', pattern: '${j['pattern'] ?? r'^version:\s*([^+\s]+)'}');
 
   RegExp get regExp => RegExp(pattern, multiLine: true);
+
+  Map<String, dynamic> toJson() => {'path': path, 'pattern': pattern};
 }
 
 /// A build output to deploy, found by a glob pattern relative to the repo root.
@@ -192,6 +285,13 @@ class ReleaseArtifact {
       platforms: pf is String ? [pf] : _strings(pf),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'source': source,
+    if (suffix.isNotEmpty) 'suffix': suffix,
+    if (platforms.length == 1) 'platform': platforms.single else if (platforms.length > 1) 'platform': platforms,
+    if (description.isNotEmpty) 'description': description,
+  };
 }
 
 /// Which parts make up the deployed file names: sprig-v0.3.0-0-main-ab12cd3-20261217.
@@ -212,6 +312,22 @@ class DeployName {
     includeBranch: j['includeBranch'] != false,
     includeShortSha: j['includeShortSha'] != false,
     includeDate: j['includeDate'] != false,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'includeTag': includeTag,
+    'includeCommitCount': includeCommitCount,
+    'includeBranch': includeBranch,
+    'includeShortSha': includeShortSha,
+    'includeDate': includeDate,
+  };
+
+  DeployName copyWith({bool? includeTag, bool? includeCommitCount, bool? includeBranch, bool? includeShortSha, bool? includeDate}) => DeployName(
+    includeTag: includeTag ?? this.includeTag,
+    includeCommitCount: includeCommitCount ?? this.includeCommitCount,
+    includeBranch: includeBranch ?? this.includeBranch,
+    includeShortSha: includeShortSha ?? this.includeShortSha,
+    includeDate: includeDate ?? this.includeDate,
   );
 }
 
@@ -239,6 +355,8 @@ class TargetConfig {
       },
     );
   }
+
+  Map<String, dynamic> toJson() => {'type': type, 'name': name, if (!enabled) 'enabled': false, ...options};
 }
 
 List<Object?> _list(Object? v) => v is List ? v : const [];

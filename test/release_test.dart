@@ -107,6 +107,41 @@ void main() {
       expect(c.deployName.includeDate, isFalse);
     });
 
+    test('saves in the new format, keeping keys Sprig does not know and dropping the old ones', () async {
+      final d = await Directory.systemTemp.createTemp('sprig_save');
+      addTearDown(() => d.delete(recursive: true));
+      final file = File(p.join(d.path, '.release.json'));
+      file.writeAsStringSync(jsonEncode({'buildCommand': 'make', 'localDeployPath': '_deploy/', 'team': 'firmware'}));
+      final c = (await ReleaseConfig.load(d.path))!;
+      await c.save(d.path);
+      final saved = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      expect(saved['build'], 'make', reason: 'one command for every platform is written as a string');
+      expect(saved['targets'], [
+        {'type': 'folder', 'name': 'Local', 'path': '_deploy/'},
+      ]);
+      expect(saved['team'], 'firmware');
+      expect(saved.containsKey('buildCommand') || saved.containsKey('localDeployPath'), isFalse);
+      expect(file.readAsStringSync(), endsWith('}\n'));
+
+      // What was saved reads back the same.
+      final again = (await ReleaseConfig.load(d.path))!;
+      expect(jsonEncode(again.toJson()), jsonEncode(c.toJson()));
+    });
+
+    test('suggests settings from what is in the repository', () async {
+      final d = await Directory.systemTemp.createTemp('sprig_suggest');
+      addTearDown(() => d.delete(recursive: true));
+      File(p.join(d.path, 'package.json')).writeAsStringSync('{\n  "name": "x",\n  "version": "2.1.0"\n}\n');
+      File(p.join(d.path, 'build.cmd')).writeAsStringSync('@echo off');
+      final c = await ReleaseConfig.suggest(d.path, branch: 'main');
+      expect(c.versionFile!.path, 'package.json');
+      expect(c.versionFile!.regExp.firstMatch(File(p.join(d.path, 'package.json')).readAsStringSync())!.group(1), '2.1.0');
+      expect(c.build, {'windows': 'build.cmd'});
+      expect(c.releaseBranches, ['main']);
+      expect(c.targets.single.options['path'], '_deploy/');
+      expect((await ReleaseConfig.suggest(d.path, branch: 'feature/x')).releaseBranches, isEmpty);
+    });
+
     test('names the file when it is not valid JSON', () async {
       final d = await Directory.systemTemp.createTemp('sprig_badjson');
       addTearDown(() => d.delete(recursive: true));
@@ -491,6 +526,48 @@ void main() {
         await click(tester, find.text(p.basename(without.path)).first);
         await waitFor(tester, () => rocket.evaluate().isEmpty);
         expect(rocket, findsNothing);
+
+        await tester.pumpWidget(const SizedBox());
+        await settle(tester, rounds: 40);
+      });
+    });
+
+    testWidgets('sets up releases from Settings, which shows the Release button', (tester) async {
+      await tester.runAsync(() async {
+        final repo = await released();
+        tester.view.physicalSize = const Size(2400, 1100);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({
+          'open': [repo.path],
+          'active': 0,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        await tester.pumpWidget(SprigApp(prefs: prefs));
+        await waitFor(tester, () => find.text('Fetch').evaluate().isNotEmpty);
+        expect(find.byIcon(Icons.rocket_launch_outlined), findsNothing);
+
+        await click(tester, find.byTooltip('Settings'));
+        expect(find.textContaining('has no release settings yet'), findsOneWidget);
+        await click(tester, find.text('Set up releases…'));
+        await waitFor(tester, () => find.textContaining('Release settings for').evaluate().isNotEmpty);
+        expect(find.text('Finds version 0.1.0 in pubspec.yaml.'), findsOneWidget, reason: 'suggested from pubspec.yaml');
+
+        await click(tester, find.text('Add file'));
+        await tester.enterText(find.widgetWithText(TextField, 'Pattern'), 'dist/*.zip');
+        await click(tester, find.text('Create .release.json'));
+        await waitFor(tester, () => find.text('Edit release settings…').evaluate().isNotEmpty);
+
+        final saved = jsonDecode(File(p.join(repo.path, '.release.json')).readAsStringSync()) as Map<String, dynamic>;
+        expect(saved['versionFile'], {'path': 'pubspec.yaml', 'pattern': r'^version:\s*([^+\s]+)'});
+        expect(saved['artifacts'], [
+          {'source': 'dist/*.zip'},
+        ]);
+        expect(saved['releaseBranches'], ['main']);
+
+        await click(tester, find.text('Cancel'));
+        await waitFor(tester, () => find.byIcon(Icons.rocket_launch_outlined).evaluate().isNotEmpty);
+        expect(find.byIcon(Icons.rocket_launch_outlined), findsOneWidget);
 
         await tester.pumpWidget(const SizedBox());
         await settle(tester, rounds: 40);

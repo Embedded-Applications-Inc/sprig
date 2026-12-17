@@ -11,6 +11,7 @@ import '../release/notes.dart';
 import '../release/runner.dart';
 import '../release/targets.dart';
 import '../repo_controller.dart';
+import 'release_settings_dialog.dart';
 import 'theme.dart';
 
 /// Opens the Release dialog for [c], reading its `.release.json`.
@@ -58,9 +59,10 @@ class ReleaseDialog extends StatefulWidget {
 }
 
 class _ReleaseDialogState extends State<ReleaseDialog> {
-  late final runner = ReleaseRunner(widget.c.repo, widget.config);
+  late ReleaseConfig _config = widget.config;
+  late ReleaseRunner runner = ReleaseRunner(widget.c.repo, _config);
   GitRepository get repo => widget.c.repo;
-  ReleaseConfig get config => widget.config;
+  ReleaseConfig get config => _config;
 
   ReleaseFacts? _facts;
   String? _loadError;
@@ -83,11 +85,41 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   List<(ReleaseArtifact, File)>? _artifacts;
   String? _deployBase;
   String? _artifactError;
-  late final List<DeployTarget> _targets = [for (final t in config.targets) _target(t)];
-  late final _targetOn = {for (final t in _targets) t.name: t.config.enabled && t.problem == null};
-  late final _paths = {
-    for (final t in _targets.whereType<FolderTarget>()) t.name: TextEditingController(text: t.rawPath),
-  };
+  List<DeployTarget> _targets = [];
+  Map<String, bool> _targetOn = {};
+  Map<String, TextEditingController> _paths = {};
+
+  /// Builds the deploy targets from the settings, after they load or change.
+  void _setTargets() {
+    for (final c in _paths.values) {
+      c.dispose();
+    }
+    _targets = [for (final t in config.targets) _target(t)];
+    _targetOn = {for (final t in _targets) t.name: t.config.enabled && t.problem == null};
+    _paths = {for (final t in _targets.whereType<FolderTarget>()) t.name: TextEditingController(text: t.rawPath)};
+  }
+
+  /// Opens the release settings, then carries on with whatever was saved.
+  Future<void> _editSettings() async {
+    if (!await showReleaseSettings(context, widget.c)) return;
+    final ReleaseConfig? fresh;
+    try {
+      fresh = await ReleaseConfig.load(repo.path);
+    } on FormatException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+      return;
+    }
+    if (fresh == null || !mounted) return;
+    setState(() {
+      _config = fresh!;
+      runner = ReleaseRunner(repo, fresh);
+      _setTargets();
+      _artifacts = null;
+    });
+    await _load();
+    if (_step == ReleaseStep.deploy) await _findArtifacts();
+  }
+
   final _deployLog = <String>[];
 
   String? _remote;
@@ -101,6 +133,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   @override
   void initState() {
     super.initState();
+    _setTargets();
     _load(first: true);
   }
 
@@ -246,6 +279,11 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
             ),
           const Spacer(),
           Text('${config.source} · ${Platform.operatingSystem}', style: TextStyle(fontSize: 12, color: scheme.outline)),
+          IconButton(
+            tooltip: 'Release settings',
+            onPressed: _busy || runner.building ? null : _editSettings,
+            icon: const Icon(Icons.tune),
+          ),
           IconButton(tooltip: 'Close', onPressed: _busy ? null : _close, icon: const Icon(Icons.close)),
         ],
       ),
@@ -417,7 +455,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
           ),
         if (config.instructions.isNotEmpty) ...[
           const SizedBox(height: 18),
-          _heading('From ${config.source}'),
+          _heading('Instructions from ${config.source}'),
           for (final (i, s) in config.instructions.indexed)
             CheckboxListTile(
               value: _ticked.contains(i),

@@ -86,7 +86,9 @@ The version comes from `version:` in `pubspec.yaml`. Both packaging scripts set 
 
 ## Releasing from Sprig
 
-A repository with a `.release.json` in its root gets a **Release** button in the toolbar. It walks through a release in seven steps:
+A repository with a `.release.json` in its root gets a **Release** button in the toolbar. To create or change one, open **Settings** (the gear in the tab bar) with the repository's tab active and choose **Set up releases…** or **Edit release settings…**; the Release dialog has the same editor behind its settings button. A new setup starts from what is in the repository: a `pubspec.yaml`, `package.json`, `Cargo.toml` or `CMakeLists.txt` version, `build.cmd` / `build.sh`, and a `_deploy/` folder target. Saving writes `.release.json`, which you commit like any other file; a repository that only has deploytool's `.releaser` is converted.
+
+The Release button walks through a release in seven steps:
 
 1. **Checks**: the branch is one of `releaseBranches`, there are no uncommitted changes (apart from `allowedDirtyPaths`), the branch isn't behind its upstream, and the version file matches. The file's `instructions` are listed as a checklist.
 2. **Version**: Patch, Minor or Major from the last tag, or type one. If `pubspec.yaml` (the `versionFile`) has another version, one click updates and commits it.
