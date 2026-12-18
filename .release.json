@@ -52,6 +52,7 @@
     "Each platform's package is built on that platform: run the release on Linux too for the Linux tarball."
   ],
   "notesInstructions": [
-    "Readers are people installing Sprig on Windows and Linux: describe what changed in the app, not in the code."
+    "Readers are people installing Sprig on Windows and Linux: describe what changed in the app, not in the code.",
+    "End the notes with an '## Install' section. Linux: close Sprig, extract the linux-x64 tarball (give its deployed file name) with tar xzf, then run sprig-<version>-linux-x64/install.sh (the folder inside the tarball); it installs for the current user without sudo into ~/.local/opt/sprig, adds a sprig launcher in ~/.local/bin and an applications-menu entry, keeps settings, and uninstall.sh removes it. Windows: unzip anywhere and run sprig.exe (optionally with a repo path); Git for Windows must be installed."
   ]
 }
