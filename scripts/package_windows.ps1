@@ -45,7 +45,8 @@ $zip = Join-Path 'dist' "$name.zip"
 # builds between releases are told apart in the title bar and file version.
 # --always prints just a hash (no error) when there is no tag yet.
 $describe = git describe --tags --long --match 'v[0-9]*' --always
-$build = if ($describe -match '-(\d+)-g[0-9a-f]+$') { $Matches[1] } else { git rev-list --count HEAD }
+# Sprig's intermediate builds pass their own number instead.
+$build = if ($env:SPRIG_BUILD_NUMBER) { $env:SPRIG_BUILD_NUMBER } elseif ($describe -match '-(\d+)-g[0-9a-f]+$') { $Matches[1] } else { git rev-list --count HEAD }
 Write-Host "Build number $build ($describe)"
 
 & $flutterBat build windows --release --build-number $build --suppress-analytics

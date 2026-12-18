@@ -11,6 +11,8 @@ import '../release/notes.dart';
 import '../release/runner.dart';
 import '../release/targets.dart';
 import '../repo_controller.dart';
+import 'actions.dart';
+import 'ansi_text.dart';
 import 'release_settings_dialog.dart';
 import 'theme.dart';
 
@@ -79,8 +81,14 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   bool _tagMadeHere = false;
   bool _pushed = false;
 
+  /// Build and deploy without a version, tag or push, numbered after the last release.
+  late bool _intermediate = widget.prefs.getBool(_modeKey) ?? false;
+
   final _buildLog = <String>[];
   int? _buildCode;
+
+  /// The number of the intermediate build made in this dialog, once one succeeds.
+  int? _builtNumber;
 
   List<(ReleaseArtifact, File)>? _artifacts;
   String? _deployBase;
@@ -126,6 +134,39 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   final _pushLog = <String>[];
 
   String _pathKey(String target) => 'releaseTargetPath:${repo.path}:$target';
+  String get _modeKey => 'releaseIntermediate:${repo.path}';
+
+  // ---------------------------------------------------------------- intermediate builds
+
+  /// The release intermediate builds count from, v0.3.0.
+  String get _base => runner.intermediateBase(_facts!);
+
+  /// The last intermediate build number used on this computer, per repository and release.
+  String get _counterKey => 'intermediateBuild:${repo.path}:$_base';
+  int get _nextNumber => (widget.prefs.getInt(_counterKey) ?? 0) + 1;
+
+  /// v0.3.0.4: the release followed by the build number.
+  String _intermediateVersion(int n) => '$_base.$n';
+
+  List<ReleaseStep> get _steps => _intermediate ? const [ReleaseStep.checks, ReleaseStep.build, ReleaseStep.deploy] : ReleaseStep.values;
+  bool _reachable(ReleaseStep s) => _steps.indexOf(s) <= _steps.indexOf(_reached);
+
+  /// Switches between a release and an intermediate build, back at the checks.
+  void _setIntermediate(bool on) {
+    widget.prefs.setBool(_modeKey, on);
+    setState(() {
+      _intermediate = on;
+      _step = _reached = ReleaseStep.checks;
+      _done.removeWhere((s) => s != ReleaseStep.tag);
+      _buildLog.clear();
+      _buildCode = null;
+      _builtNumber = null;
+      _artifacts = null;
+      _deployBase = null;
+      _deployLog.clear();
+      _error = null;
+    });
+  }
 
   DeployTarget _target(TargetConfig t, {String? override}) =>
       DeployTarget.create(t, repo.path, pathOverride: override ?? widget.prefs.getString(_pathKey(t.name)));
@@ -220,17 +261,20 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     setState(() {
       _step = s;
       _error = null;
-      if (s.index > _reached.index) _reached = s;
+      if (!_reachable(s)) _reached = s;
     });
     if (s == ReleaseStep.deploy && _artifacts == null) _findArtifacts();
   }
 
+  List<ReleaseCheck> _checks(ReleaseFacts f) => _intermediate ? runner.intermediateChecks(f) : runner.checks(f, tag: _tag.text.trim());
+
   bool get _canGoOn => switch (_step) {
-    ReleaseStep.checks => _facts != null && !runner.checks(_facts!, tag: _tag.text.trim()).any((c) => c.level == CheckLevel.error),
+    ReleaseStep.checks => _facts != null && !_checks(_facts!).any((c) => c.level == CheckLevel.error),
     ReleaseStep.version => _tagProblem == null,
     ReleaseStep.notes => true,
     ReleaseStep.tag => _tagged,
-    ReleaseStep.build => !runner.building,
+    // An intermediate build is deployed under its own number, so it has to be built here.
+    ReleaseStep.build => !runner.building && (!_intermediate || _builtNumber != null),
     ReleaseStep.deploy => !_busy,
     ReleaseStep.push => true,
   };
@@ -270,11 +314,11 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
         children: [
           Icon(Icons.rocket_launch_outlined, color: scheme.primary),
           const SizedBox(width: 10),
-          Text('Release ${repo.name}'),
+          Text('${_intermediate ? 'Intermediate build of' : 'Release'} ${repo.name}'),
           const SizedBox(width: 10),
           if (facts != null)
             Text(
-              '${facts.lastTag ?? 'first release'}  →  ${_tag.text.trim()}',
+              _intermediate ? '$_base  →  ${_intermediateVersion(_builtNumber ?? _nextNumber)}' : '${facts.lastTag ?? 'first release'}  →  ${_tag.text.trim()}',
               style: monoStyle.copyWith(fontSize: 13, color: scheme.outline),
             ),
           const Spacer(),
@@ -332,7 +376,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     child: ListView(
       padding: const EdgeInsets.all(8),
       children: [
-        for (final s in ReleaseStep.values)
+        for (final s in _steps)
           Padding(
             padding: const EdgeInsets.only(bottom: 2),
             child: Material(
@@ -340,7 +384,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
               borderRadius: BorderRadius.circular(8),
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: s.index <= _reached.index && !_busy && !runner.building ? () => _go(s) : null,
+                onTap: _reachable(s) && !_busy && !runner.building ? () => _go(s) : null,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
                   child: Row(
@@ -348,14 +392,14 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
                       Icon(
                         _done.contains(s) ? Icons.check_circle : s.icon,
                         size: 18,
-                        color: _done.contains(s) ? const Color(0xFF34C17B) : (s.index <= _reached.index ? scheme.onSurface : scheme.outline),
+                        color: _done.contains(s) ? const Color(0xFF34C17B) : (_reachable(s) ? scheme.onSurface : scheme.outline),
                       ),
                       const SizedBox(width: 10),
                       Flexible(
                         child: Text(
                           s.label,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: s.index <= _reached.index ? null : scheme.outline),
+                          style: TextStyle(color: _reachable(s) ? null : scheme.outline),
                         ),
                       ),
                     ],
@@ -369,15 +413,15 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   );
 
   Widget _footer() {
-    final last = _step == ReleaseStep.values.last;
+    final i = _steps.indexOf(_step);
+    final last = i == _steps.length - 1;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
           if (_busy) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
           const Spacer(),
-          if (_step.index > 0)
-            TextButton(onPressed: _busy || runner.building ? null : () => _go(ReleaseStep.values[_step.index - 1]), child: const Text('Back')),
+          if (i > 0) TextButton(onPressed: _busy || runner.building ? null : () => _go(_steps[i - 1]), child: const Text('Back')),
           const SizedBox(width: 8),
           if (last)
             FilledButton(onPressed: _busy ? null : _close, child: const Text('Done'))
@@ -386,10 +430,10 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
               onPressed: !_busy && _canGoOn
                   ? () {
                       _done.add(_step);
-                      _go(ReleaseStep.values[_step.index + 1]);
+                      _go(_steps[i + 1]);
                     }
                   : null,
-              child: Text('Next: ${ReleaseStep.values[_step.index + 1].label.toLowerCase()}'),
+              child: Text('Next: ${_steps[i + 1].label.toLowerCase()}'),
             ),
         ],
       ),
@@ -422,11 +466,31 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   // ---------------------------------------------------------------- steps
 
   Widget _checksStep(ReleaseFacts f, ColorScheme scheme) {
-    final checks = runner.checks(f, tag: _tag.text.trim());
+    final checks = _checks(f);
     return ListView(
       children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, icon: Icon(Icons.rocket_launch_outlined, size: 18), label: Text('Release')),
+              ButtonSegment(value: true, icon: Icon(Icons.construction, size: 18), label: Text('Intermediate build')),
+            ],
+            selected: {_intermediate},
+            onSelectionChanged: _busy ? null : (v) => _setIntermediate(v.single),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _intermediate
+              ? 'Builds and deploys what is in the working tree as ${_intermediateVersion(_nextNumber)}, without changing the version, tagging or pushing. '
+                    'The last number counts the builds since $_base on this computer.'
+              : 'Sets the version, tags it with release notes, then builds, deploys and pushes.',
+          style: TextStyle(fontSize: 12.5, color: scheme.outline),
+        ),
+        const SizedBox(height: 14),
         _heading(
-          'Before you release',
+          _intermediate ? 'Before you build' : 'Before you release',
           trailing: TextButton.icon(onPressed: _busy ? null : () => _run(_load), icon: const Icon(Icons.refresh, size: 18), label: const Text('Check again')),
         ),
         for (final c in checks)
@@ -715,32 +779,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
               : running
               ? OutlinedButton.icon(onPressed: runner.cancelBuild, icon: const Icon(Icons.stop, size: 18), label: const Text('Cancel'))
               : FilledButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () async {
-                          setState(() {
-                            _buildLog.clear();
-                            _buildCode = null;
-                            _error = null;
-                          });
-                          int code;
-                          try {
-                            code = await runner.build((l) {
-                              if (mounted) setState(() => _buildLog.add(l));
-                            });
-                          } catch (e) {
-                            _buildLog.add('$e');
-                            code = -1;
-                          }
-                          if (!mounted) return;
-                          setState(() {
-                            _buildCode = code;
-                            if (code == 0) {
-                              _done.add(ReleaseStep.build);
-                              _artifacts = null; // look for the new files
-                            }
-                          });
-                        },
+                  onPressed: _busy ? null : _runBuild,
                   icon: const Icon(Icons.play_arrow, size: 18),
                   label: Text(_buildCode == null ? 'Run build' : 'Run again'),
                 ),
@@ -748,6 +787,15 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
         if (cmd == null)
           Text('${config.source} has no build command for ${Platform.operatingSystem}, so there is nothing to build here.')
         else ...[
+          if (_intermediate)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                running || _builtNumber == null
+                    ? 'Builds ${_intermediateVersion(_nextNumber)}, with SPRIG_BUILD_NUMBER=$_nextNumber set for the build command.'
+                    : 'Built ${_intermediateVersion(_builtNumber!)}. Running it again makes ${_intermediateVersion(_nextNumber)}.',
+              ),
+            ),
           Text(cmd, style: monoStyle.copyWith(fontSize: 13, color: scheme.outline)),
           const SizedBox(height: 10),
           Expanded(child: _console(_buildLog, scheme)),
@@ -763,10 +811,42 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     );
   }
 
+  /// Runs the build command; an intermediate build takes the next number when it succeeds.
+  Future<void> _runBuild() async {
+    final number = _intermediate ? _nextNumber : null;
+    setState(() {
+      _buildLog.clear();
+      _buildCode = null;
+      _error = null;
+    });
+    int code;
+    try {
+      code = await runner.build(
+        (l) {
+          if (mounted) setState(() => _buildLog.add(l));
+        },
+        environment: {if (number != null) 'SPRIG_BUILD_NUMBER': '$number'},
+      );
+    } catch (e) {
+      _buildLog.add('$e');
+      code = -1;
+    }
+    if (code == 0 && number != null) await widget.prefs.setInt(_counterKey, number);
+    if (!mounted) return;
+    setState(() {
+      _buildCode = code;
+      if (code == 0) {
+        _builtNumber = number;
+        _done.add(ReleaseStep.build);
+        _artifacts = null; // look for the new files
+      }
+    });
+  }
+
   Future<void> _findArtifacts() => _run(() async {
     try {
       final found = await runner.findArtifacts();
-      final base = await runner.deployName();
+      final base = await runner.deployName(version: _builtNumber == null ? null : _intermediateVersion(_builtNumber!));
       if (mounted) {
         setState(() {
           _artifacts = found;
@@ -779,12 +859,19 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     }
   });
 
+  /// Notes for the intermediate build, from the working tree as it is now.
+  Future<String> _intermediateNotes() async {
+    final f = await runner.gather();
+    final number = '${Version.parse(_base)?.number ?? _base}.$_builtNumber';
+    return intermediateNotes('${_projectName()} $number', f, base: _base, date: _today());
+  }
+
   Future<void> _deploy() => _run(() async {
     _deployLog.clear();
     final bundle = ReleaseBundle(
       files: {for (final (a, f) in _artifacts!) f: ReleaseRunner.artifactName(_deployBase!, a, f)},
       notesFileName: '${_deployBase}_notes.md',
-      notes: _notes.text,
+      notes: _intermediate ? await _intermediateNotes() : _notes.text,
     );
     var failed = false;
     for (final t in config.targets) {
@@ -817,6 +904,15 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
       if (!failed) _done.add(ReleaseStep.deploy);
     });
   });
+
+  /// Opens [t]'s folder, as typed in the deploy step, in the file manager.
+  Future<void> _openFolder(FolderTarget t) async {
+    final target = _target(t.config, override: _paths[t.name]?.text.trim()) as FolderTarget;
+    final problem = target.problem ?? (await Directory(target.folder).exists() ? null : '${target.folder} doesn\'t exist yet; deploying creates it.');
+    if (!mounted) return;
+    setState(() => _error = problem);
+    if (problem == null) await RepoActions.launch(target.folder);
+  }
 
   Widget _deployStep(ColorScheme scheme) {
     final arts = _artifacts;
@@ -890,6 +986,12 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
                       )
                     : Text(t.problem ?? t.destination, style: TextStyle(color: scheme.outline)),
               ),
+              if (t is FolderTarget)
+                IconButton(
+                  tooltip: 'Open folder',
+                  onPressed: () => _openFolder(t),
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                ),
             ],
           ),
         const SizedBox(height: 10),
@@ -966,6 +1068,27 @@ class _Console extends StatefulWidget {
 class _ConsoleState extends State<_Console> {
   final _scroll = ScrollController();
 
+  // The lines parsed so far, and the colour in force after the last one.
+  final _raw = <String>[];
+  final _parsed = <List<AnsiSpan>>[];
+  var _end = AnsiStyle.plain;
+
+  /// Parses the lines added since the last build, starting over when the list was cleared.
+  void _catchUp() {
+    final lines = widget.lines;
+    if (lines.length < _raw.length || (_raw.isNotEmpty && !identical(lines[_raw.length - 1], _raw.last))) {
+      _raw.clear();
+      _parsed.clear();
+      _end = AnsiStyle.plain;
+    }
+    for (var i = _raw.length; i < lines.length; i++) {
+      final (spans, end) = parseAnsi(lines[i], _end);
+      _raw.add(lines[i]);
+      _parsed.add(spans);
+      _end = end;
+    }
+  }
+
   @override
   void didUpdateWidget(_Console old) {
     super.didUpdateWidget(old);
@@ -988,6 +1111,9 @@ class _ConsoleState extends State<_Console> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final style = monoStyle.copyWith(fontSize: 12);
+    _catchUp();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(10),
@@ -995,8 +1121,8 @@ class _ConsoleState extends State<_Console> {
       child: SelectionArea(
         child: ListView.builder(
           controller: _scroll,
-          itemCount: widget.lines.length,
-          itemBuilder: (_, i) => Text(widget.lines[i], style: monoStyle.copyWith(fontSize: 12)),
+          itemCount: _parsed.length,
+          itemBuilder: (_, i) => Text.rich(ansiTextSpan(_parsed[i], style, dark: dark)),
         ),
       ),
     );
