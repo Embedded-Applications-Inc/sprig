@@ -141,9 +141,9 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   /// The release intermediate builds count from, v0.3.0.
   String get _base => runner.intermediateBase(_facts!);
 
-  /// The last intermediate build number used on this computer, per repository and release.
-  String get _counterKey => 'intermediateBuild:${repo.path}:$_base';
-  int get _nextNumber => (widget.prefs.getInt(_counterKey) ?? 0) + 1;
+  /// The number the next intermediate build takes: commits since [_base], as `git describe` counts
+  /// them, so it matches what a build script that stamps its version from git produces.
+  int get _nextNumber => _facts!.buildNumber;
 
   /// v0.3.0.4: the release followed by the build number.
   String _intermediateVersion(int n) => '$_base.$n';
@@ -314,7 +314,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
         children: [
           Icon(Icons.rocket_launch_outlined, color: scheme.primary),
           const SizedBox(width: 10),
-          Text('${_intermediate ? 'Intermediate build of' : 'Release'} ${repo.name}'),
+          Text('${_intermediate ? 'Incremental' : 'Release'} build of ${repo.name}'),
           const SizedBox(width: 10),
           if (facts != null)
             Text(
@@ -473,8 +473,8 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
           alignment: Alignment.centerLeft,
           child: SegmentedButton<bool>(
             segments: const [
-              ButtonSegment(value: false, icon: Icon(Icons.rocket_launch_outlined, size: 18), label: Text('Release')),
-              ButtonSegment(value: true, icon: Icon(Icons.construction, size: 18), label: Text('Intermediate build')),
+              ButtonSegment(value: false, icon: Icon(Icons.rocket_launch_outlined, size: 18), label: Text('Release build')),
+              ButtonSegment(value: true, icon: Icon(Icons.construction, size: 18), label: Text('Incremental build')),
             ],
             selected: {_intermediate},
             onSelectionChanged: _busy ? null : (v) => _setIntermediate(v.single),
@@ -484,7 +484,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
         Text(
           _intermediate
               ? 'Builds and deploys what is in the working tree as ${_intermediateVersion(_nextNumber)}, without changing the version, tagging or pushing. '
-                    'The last number counts the builds since $_base on this computer.'
+                    'The last number counts the commits since $_base, as git describe does.'
               : 'Sets the version, tags it with release notes, then builds, deploys and pushes.',
           style: TextStyle(fontSize: 12.5, color: scheme.outline),
         ),
@@ -793,6 +793,8 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
               child: Text(
                 running || _builtNumber == null
                     ? 'Builds ${_intermediateVersion(_nextNumber)}, with SPRIG_BUILD_NUMBER=$_nextNumber set for the build command.'
+                    : _nextNumber == _builtNumber
+                    ? 'Built ${_intermediateVersion(_builtNumber!)}. Running it again rebuilds ${_intermediateVersion(_nextNumber)}; a commit moves it to the next number.'
                     : 'Built ${_intermediateVersion(_builtNumber!)}. Running it again makes ${_intermediateVersion(_nextNumber)}.',
               ),
             ),
@@ -811,8 +813,16 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     );
   }
 
-  /// Runs the build command; an intermediate build takes the next number when it succeeds.
+  /// Runs the build command; an intermediate build is numbered from the commits as they are now.
   Future<void> _runBuild() async {
+    if (_intermediate) {
+      // A commit made while the dialog was open moves the number.
+      try {
+        final f = await runner.gather();
+        if (!mounted) return;
+        setState(() => _facts = f);
+      } catch (_) {}
+    }
     final number = _intermediate ? _nextNumber : null;
     setState(() {
       _buildLog.clear();
@@ -831,7 +841,6 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
       _buildLog.add('$e');
       code = -1;
     }
-    if (code == 0 && number != null) await widget.prefs.setInt(_counterKey, number);
     if (!mounted) return;
     setState(() {
       _buildCode = code;

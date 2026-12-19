@@ -23,7 +23,7 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 - **Reflog** (toolbar button) lists where HEAD or a branch has been. Right-click an entry to create a branch there, check it out or reset to it, so you can get commits back after a bad reset or rebase.
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone. The **+** button and a right-click anywhere on the tab line also list recently viewed repositories (most recent first; switching tabs counts as viewing), so a closed tab is one click away.
 - **Collections**: a named set of repositories that opens as a group of tabs. Drag a tab onto a collection's chip, right-click a tab and choose **Add to collection…**, or use **New collection from open tabs…** in the **+** menu. Open a collection from the **+** menu, the tab line's right-click menu or the start page. On the tab bar a group is a colored chip followed by its tabs, which a line in the same color underlines. Click the chip to hide or show the tabs. Right-click it to rename the collection, change its color, reopen repos you closed, close or ungroup the tabs, or delete the collection. Closing one tab keeps it in the collection, and groups (hidden or not) are restored on restart.
-- **Release** (toolbar button, shown for repositories with a `.release.json`): checks, version, release notes, annotated tag, build, deploy and push, one step at a time. The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
+- **Build** (toolbar button, shown for repositories with a `.release.json`): a release build (checks, version, release notes, annotated tag, build, deploy and push, one step at a time) or an incremental build (build and deploy only). The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - Light, dark and system themes.
@@ -86,9 +86,9 @@ The version comes from `version:` in `pubspec.yaml`. Both packaging scripts set 
 
 ## Releasing from Sprig
 
-A repository with a `.release.json` in its root gets a **Release** button in the toolbar. To create or change one, open **Settings** (the gear in the tab bar) with the repository's tab active and choose **Set up releases…** or **Edit release settings…**; the Release dialog has the same editor behind its settings button. A new setup starts from what is in the repository: a `pubspec.yaml`, `package.json`, `Cargo.toml` or `CMakeLists.txt` version, `build.cmd` / `build.sh`, and a `_deploy/` folder target. Saving writes `.release.json`, which you commit like any other file; a repository that only has deploytool's `.releaser` is converted.
+A repository with a `.release.json` in its root gets a **Build** button in the toolbar. To create or change one, open **Settings** (the gear in the tab bar) with the repository's tab active and choose **Set up releases…** or **Edit release settings…**; the Build dialog has the same editor behind its settings button. A new setup starts from what is in the repository: a `pubspec.yaml`, `package.json`, `Cargo.toml` or `CMakeLists.txt` version, `build.cmd` / `build.sh`, and a `_deploy/` folder target. Saving writes `.release.json`, which you commit like any other file; a repository that only has deploytool's `.releaser` is converted.
 
-The Release button walks through a release in seven steps:
+The Build dialog offers a **Release build** or an **Incremental build**. A release build walks through seven steps:
 
 1. **Checks**: the branch is one of `releaseBranches`, there are no uncommitted changes (apart from `allowedDirtyPaths`), the branch isn't behind its upstream, and the version file matches. The file's `instructions` are listed as a checklist.
 2. **Version**: Patch, Minor or Major from the last tag, or type one. If `pubspec.yaml` (the `versionFile`) has another version, one click updates and commits it.
@@ -97,6 +97,8 @@ The Release button walks through a release in seven steps:
 5. **Build**: runs this platform's build command in the repo root and shows its output. **Cancel** stops it and everything it started.
 6. **Deploy**: copies the newest file matching each artifact, renamed like `sprig-v0.3.0-0-main-ab12cd3-20261217-windows-x64.zip`, to each ticked target, with the notes beside it as `…_notes.md`.
 7. **Push**: pushes the branch and the tag together.
+
+An incremental build runs only the checks, build and deploy steps, on what is in the working tree, with no version change, tag or push. It is numbered after the last release, like `v0.3.0.4`, where the last number is the commits since that tag as `git describe` counts them, merges included. A build script that stamps its version from `git describe` produces the same number. Sprig also passes it to the build command as `SPRIG_BUILD_NUMBER`. Building again without a new commit keeps the number.
 
 Sprig's own [`.release.json`](.release.json) is a working example:
 
