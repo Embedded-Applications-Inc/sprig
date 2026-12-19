@@ -194,8 +194,10 @@ class _RepoPageState extends State<RepoPage> {
             const VerticalDivider(indent: 12, endIndent: 12),
             tool(
               Icons.rocket_launch_outlined,
-              'Release',
-              c.unreleased == null ? 'Tag, build and deploy a release' : 'Tag, build and deploy a release (${c.unreleased} commits since the last one)',
+              'Build',
+              c.unreleased == null
+                  ? 'Build and deploy a release or an incremental build'
+                  : 'Build and deploy a release or an incremental build (${c.unreleased} commits since the last release)',
               () => showReleaseDialog(context, c),
               badge: c.unreleased,
             ),

@@ -36,6 +36,10 @@ class ReleaseFacts {
   /// The version in the configured version file, or null when there is none or it doesn't match.
   final String? fileVersion;
 
+  /// Commits from the release an intermediate build counts from to HEAD, merges included, as
+  /// `git describe` counts them: 0 when HEAD is tagged. The fourth number of an intermediate build.
+  final int buildNumber;
+
   const ReleaseFacts({
     required this.lastTag,
     required this.headTag,
@@ -49,6 +53,7 @@ class ReleaseFacts {
     required this.behind,
     required this.remotes,
     required this.fileVersion,
+    required this.buildNumber,
   });
 
   String get shortHash => headHash.length > 7 ? headHash.substring(0, 7) : headHash;
@@ -105,6 +110,7 @@ class ReleaseRunner {
       behind: behind,
       remotes: await repo.remotes(),
       fileVersion: await readFileVersion(),
+      buildNumber: headTag != null || state.headHash.isEmpty ? 0 : await _countTo(lastTag),
     );
   }
 
@@ -121,6 +127,12 @@ class ReleaseRunner {
   Future<String?> _describe(String rev) async {
     final out = (await repo.run(['describe', '--tags', '--abbrev=0', '--match', _tagGlob, rev], allowFail: true)).trim();
     return out.isEmpty || out.contains(' ') ? null : out;
+  }
+
+  /// How many commits [tag]..HEAD holds, merges included: the count `git describe` puts after a tag.
+  Future<int> _countTo(String? tag) async {
+    final out = await repo.run(['rev-list', '--count', tag == null ? 'HEAD' : '$tag..HEAD'], allowFail: true);
+    return int.tryParse(out.trim()) ?? 0;
   }
 
   /// Commits after [tag] up to HEAD, merges left out, oldest first.
@@ -211,7 +223,7 @@ class ReleaseRunner {
     final at = '${f.shortHash}${f.branch == null ? '' : ' on ${f.branch}'}';
     final since = f.headTag != null
         ? ', tagged ${f.headTag}'
-        : (f.lastTag == null ? '' : ', ${f.commits.length} commit${f.commits.length == 1 ? '' : 's'} after ${f.lastTag}');
+        : (f.lastTag == null ? '' : ', ${f.buildNumber} commit${f.buildNumber == 1 ? '' : 's'} after ${f.lastTag}');
     final list = f.dirty.take(4).join(', ') + (f.dirty.length > 4 ? ' and ${f.dirty.length - 4} more' : '');
     return [
       ReleaseCheck(CheckLevel.ok, 'Builds $at$since.'),
@@ -384,7 +396,7 @@ String intermediateNotes(String title, ReleaseFacts f, {required String base, re
   String s(int n) => n == 1 ? '' : 's';
   // When HEAD is tagged, f.commits lead up to that tag rather than coming after it.
   final commits = f.headTag != null ? const <ReleaseCommit>[] : f.commits;
-  final b = StringBuffer('# $title (intermediate build)\n\n');
+  final b = StringBuffer('# $title (incremental build)\n\n');
   b.write('Built $date from ${f.shortHash}${f.branch == null ? '' : ' on ${f.branch}'}');
   if (f.dirty.isNotEmpty) b.write(' with ${f.dirty.length} uncommitted change${s(f.dirty.length)}');
   b.write('. This is not a release: nothing was tagged or pushed.\n');

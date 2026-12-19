@@ -319,6 +319,7 @@ void main() {
       File(p.join(d.path, 'a.txt')).writeAsStringSync('changed');
       final f = await r.gather();
       expect(r.intermediateBase(f), 'v0.1.0');
+      expect(f.buildNumber, 2);
       expect(r.intermediateChecks(f).map((c) => c.text), [
         'Builds ${f.shortHash} on main, 2 commits after v0.1.0.',
         '1 uncommitted change will be in the build: a.txt.',
@@ -329,10 +330,31 @@ void main() {
       expect(await r.deployName(now: DateTime(2026, 12, 7), version: 'v0.1.0.3'), '${p.basename(d.path)}-v0.1.0.3-2-main-${f.shortHash}-20261207');
 
       final notes = intermediateNotes('Demo 0.1.0.3', f, base: 'v0.1.0', date: '7 December 2026');
-      expect(notes, startsWith('# Demo 0.1.0.3 (intermediate build)\n\nBuilt 7 December 2026 from ${f.shortHash} on main with 1 uncommitted change.'));
+      expect(notes, startsWith('# Demo 0.1.0.3 (incremental build)\n\nBuilt 7 December 2026 from ${f.shortHash} on main with 1 uncommitted change.'));
       expect(notes, contains('## Commits since v0.1.0\n\n- '));
       expect(notes, contains('fix: crash on empty repo'));
       expect(notes, endsWith('## Uncommitted changes\n\n- a.txt\n'));
+    });
+
+    test('the build number is the commit count git describe gives, merges included', () async {
+      final d = await released(config: {});
+      final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
+      await git(d.path, ['checkout', '-q', '-b', 'side', 'HEAD~1']);
+      File(p.join(d.path, 'c.txt')).writeAsStringSync('c');
+      await git(d.path, ['add', '-A']);
+      await git(d.path, ['commit', '-q', '-m', 'side work']);
+      await git(d.path, ['checkout', '-q', 'main']);
+      await git(d.path, ['merge', '-q', '--no-ff', '-m', 'merge side', 'side']);
+      final describe = await git(d.path, ['describe', '--tags', '--long', '--match', 'v*', 'HEAD']);
+      final f = await r.gather();
+      expect(describe, startsWith('v0.1.0-4-g'));
+      expect(f.buildNumber, 4, reason: 'two commits, the side commit and the merge');
+      expect(f.commits, hasLength(3), reason: 'the notes still leave the merge out');
+
+      await git(d.path, ['tag', 'v0.2.0']);
+      final tagged = await r.gather();
+      expect(r.intermediateBase(tagged), 'v0.2.0');
+      expect(tagged.buildNumber, 0);
     });
 
     test('a folder target copies the files and the notes', () async {
@@ -574,7 +596,7 @@ void main() {
         final repo = await released(
           config: {
             'build': Platform.isWindows
-                ? r'mkdir dist 2>nul & > dist\app.zip echo built %SPRIG_BUILD_NUMBER%'
+                ? r'(if not exist dist mkdir dist) & > dist\app.zip echo built %SPRIG_BUILD_NUMBER%'
                 : r'mkdir -p dist && echo built $SPRIG_BUILD_NUMBER > dist/app.zip',
             'artifacts': [
               {'source': 'dist/*.zip', 'suffix': 'win'},
@@ -598,9 +620,9 @@ void main() {
         await click(tester, find.ancestor(of: rocket, matching: find.byType(TextButton)));
         await waitFor(tester, () => find.text('Before you release').evaluate().isNotEmpty);
 
-        await click(tester, find.text('Intermediate build'));
+        await click(tester, find.text('Incremental build'));
         expect(find.text('Before you build'), findsOneWidget);
-        expect(find.textContaining('as v0.1.0.1, without changing the version'), findsOneWidget);
+        expect(find.textContaining('as v0.1.0.2, without changing the version'), findsOneWidget, reason: 'two commits after v0.1.0');
         expect(find.text('Next: build'), findsOneWidget, reason: 'no version, notes or tag steps');
 
         await click(tester, find.text('Next: build'));
@@ -608,26 +630,27 @@ void main() {
         expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Next: deploy')).onPressed, isNull, reason: 'not built yet');
         await click(tester, find.text('Run build'));
         await waitFor(tester, () => find.text('Build finished.').evaluate().isNotEmpty);
-        expect(find.textContaining('Built v0.1.0.1. Running it again makes v0.1.0.2.'), findsOneWidget);
-        expect(
-          [
-            for (final k in prefs.getKeys())
-              if (k.startsWith('intermediateBuild:')) '${k.split(':').last} ${prefs.getInt(k)}',
-          ],
-          ['v0.1.0 1'],
-        );
+        expect(find.textContaining('Built v0.1.0.2. Running it again rebuilds v0.1.0.2'), findsOneWidget);
+
+        // A commit made with the dialog open moves the number of the next build.
+        File(p.join(repo.path, 'c.txt')).writeAsStringSync('c');
+        await git(repo.path, ['add', 'c.txt']);
+        await git(repo.path, ['commit', '-q', '-m', 'third']);
+        await click(tester, find.text('Run again'));
+        await waitFor(tester, () => find.textContaining('Built v0.1.0.3.').evaluate().isNotEmpty);
+        expect(find.textContaining('Built v0.1.0.3. Running it again rebuilds v0.1.0.3'), findsOneWidget);
 
         await click(tester, find.text('Next: deploy'));
-        await waitFor(tester, () => find.textContaining('-v0.1.0.1-').evaluate().isNotEmpty);
+        await waitFor(tester, () => find.textContaining('-v0.1.0.3-').evaluate().isNotEmpty);
         expect(find.byTooltip('Open folder'), findsOneWidget);
         await click(tester, find.ancestor(of: find.text('Deploy'), matching: find.byWidgetPredicate((w) => w is FilledButton)));
         await waitFor(tester, () => find.text('Deployed.').evaluate().isNotEmpty);
 
         final out = Directory(p.join(repo.path, 'out')).listSync().map((e) => p.basename(e.path)).toList()..sort();
         expect(out, hasLength(2));
-        expect(out.first, matches(RegExp(r'-v0\.1\.0\.1-2-main-[0-9a-f]{7}-\d{8}-win\.zip$')));
-        expect(File(p.join(repo.path, 'out', out.first)).readAsStringSync().trim(), 'built 1');
-        expect(File(p.join(repo.path, 'out', out.last)).readAsStringSync(), contains('0.1.0.1 (intermediate build)'));
+        expect(out.first, matches(RegExp(r'-v0\.1\.0\.3-3-main-[0-9a-f]{7}-\d{8}-win\.zip$')));
+        expect(File(p.join(repo.path, 'out', out.first)).readAsStringSync().trim(), 'built 3');
+        expect(File(p.join(repo.path, 'out', out.last)).readAsStringSync(), contains('0.1.0.3 (incremental build)'));
         expect(await git(repo.path, ['tag', '-l']), 'v0.1.0', reason: 'nothing tagged');
 
         await click(tester, find.text('Done'));
