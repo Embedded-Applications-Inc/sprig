@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,8 @@ import 'git/models.dart';
 import 'git/repository.dart';
 import 'graph/lanes.dart';
 import 'release/config.dart';
+import 'tickets/local_store.dart';
+import 'tickets/models.dart';
 
 /// Pseudo hash used for the "uncommitted changes" row at the top of the log.
 const workTreeId = '__worktree__';
@@ -45,6 +48,26 @@ class RepoController extends ChangeNotifier {
 
   /// Commits since the last release tag, merges left out; null without settings or a tag.
   int? unreleased;
+
+  // Tickets
+  late final LocalTicketStore ticketStore = LocalTicketStore(repo.path);
+  List<Ticket> tickets = [];
+
+  /// Tickets by id. Where two share an id (see [duplicateTicketIds]) this has the first.
+  Map<String, Ticket> ticketsById = {};
+
+  /// Ids that more than one ticket has, which a merge of two branches can leave behind.
+  Set<String> duplicateTicketIds = {};
+
+  /// True while the main area shows the tickets instead of the log.
+  bool showTickets = false;
+
+  /// The selected ticket's file, which unlike its id is unique.
+  String? selectedTicketPath;
+
+  /// `git config user.name`: the default assignee and the author of comments.
+  String userName = '';
+  bool _userNameLoaded = false;
 
   // View options (like TortoiseGit's log "View" / "Walk behavior" menus)
   LogScope scope = LogScope.all;
@@ -234,6 +257,7 @@ class RepoController extends ChangeNotifier {
       var log = results[4] as List<Commit>;
       remotes = results[5] as List<String>;
       hasRelease = ReleaseConfig.existsIn(repo.path);
+      await _loadTickets();
       unreleased = hasRelease ? await _unreleasedCount() : null;
       hasMore = log.length > limit;
       if (hasMore) log = log.sublist(0, limit);
@@ -563,9 +587,132 @@ class RepoController extends ChangeNotifier {
     }
     if (filter.isNotEmpty) filter = '';
     dateFrom = dateTo = null;
+    showTickets = false;
     select(hash);
     reveal.value = null;
     reveal.value = hash;
     return true;
   }
+
+  // ---------------------------------------------------------------- tickets
+
+  Ticket? get selectedTicket => tickets.where((t) => t.path == selectedTicketPath).firstOrNull;
+
+  int get openTicketCount => tickets.where((t) => t.isOpen).length;
+
+  /// Uncommitted changes to ticket files.
+  List<FileChange> get ticketChanges => workingChanges.where((f) => LocalTicketStore.holds(f.path)).toList();
+
+  Future<void> _loadTickets() async {
+    if (!_userNameLoaded) {
+      _userNameLoaded = true;
+      userName = (await repo.run(['config', 'user.name'], allowFail: true)).trim();
+    }
+    try {
+      tickets = await ticketStore.load();
+    } on FileSystemException catch (e) {
+      onMessage?.call('Could not read the tickets: ${e.message}', isError: true);
+      return;
+    }
+    ticketsById = {};
+    for (final t in tickets) {
+      ticketsById.putIfAbsent(t.id, () => t);
+    }
+    duplicateTicketIds = LocalTicketStore.duplicateIds(tickets);
+  }
+
+  void setShowTickets(bool v) {
+    showTickets = v;
+    _notify();
+  }
+
+  void selectTicket(Ticket? t) {
+    selectedTicketPath = t?.path;
+    _notify();
+  }
+
+  /// Shows ticket [id] in the tickets view.
+  void openTicket(String id) {
+    final t = ticketsById[id];
+    if (t == null) return;
+    showTickets = true;
+    selectedTicketPath = t.path;
+    _notify();
+  }
+
+  /// The known tickets whose ids appear in [text] (a commit message or branch name), in order.
+  List<Ticket> ticketsIn(String text) {
+    if (tickets.isEmpty) return const [];
+    final out = <Ticket>[];
+    for (final m in ticketStore.idPattern.allMatches(text)) {
+      final t = ticketsById[ticketStore.normalizeId(m[0]!)];
+      if (t != null && !out.contains(t)) out.add(t);
+    }
+    return out;
+  }
+
+  /// Runs a change to the ticket files, reports an error, then reloads them
+  /// and the working tree status. Returns null if it failed.
+  Future<T?> _ticketOp<T>(Future<T> Function() fn) async {
+    T? result;
+    try {
+      result = await fn();
+    } on FileSystemException catch (e) {
+      onMessage?.call('Could not write the ticket: ${e.osError?.message ?? e.message}', isError: true);
+    }
+    await _loadTickets();
+    _notify();
+    // The ticket files are working tree changes like any other.
+    await refresh();
+    return result;
+  }
+
+  /// The highest ticket number any branch or stash in this clone has used,
+  /// deleted tickets included, so that a new ticket doesn't reuse one.
+  Future<int> _highestTicketNumber() async {
+    final out = await repo.run(['log', '--all', '--diff-filter=A', '--name-only', '--format=', '--', LocalTicketStore.folder], allowFail: true);
+    return LocalTicketStore.highestNumber(const LineSplitter().convert(out));
+  }
+
+  Future<Ticket?> createTicket(Ticket draft) async {
+    final above = await _highestTicketNumber();
+    final t = await _ticketOp(() => ticketStore.create(draft, above: above));
+    if (t != null) selectTicket(t);
+    return t;
+  }
+
+  Future<bool> saveTicket(Ticket t) async => await _ticketOp(() => ticketStore.save(t)) != null;
+
+  Future<void> deleteTicket(Ticket t) async {
+    await _ticketOp(() async {
+      await ticketStore.delete(t);
+      return true;
+    });
+  }
+
+  /// Gives [t] the next free id, to settle two tickets that share one.
+  Future<Ticket?> renumberTicket(Ticket t) async {
+    final above = await _highestTicketNumber();
+    final moved = await _ticketOp(() => ticketStore.renumber(t, above: above));
+    if (moved != null) selectTicket(moved);
+    return moved;
+  }
+
+  /// Commits on any branch whose message mentions [t], newest first. Commits
+  /// that only change ticket files ("tickets: add T-1, T-2") are housekeeping and left out.
+  Future<List<Commit>> commitsFor(Ticket t) async {
+    final found = await repo.log(revs: const ['--all'], grep: t.id, limit: 200, exclude: const [LocalTicketStore.folder]);
+    return [
+      for (final c in found)
+        if (ticketStore.idPattern.allMatches(c.fullMessage).any((m) => ticketStore.normalizeId(m[0]!) == t.id)) c,
+    ];
+  }
+
+  /// Local and remote branches named after [t], e.g. `feature/T-12-fix`.
+  List<GitRef> branchesFor(Ticket t) => [
+    for (final r in refs)
+      if ((r.kind == RefKind.localBranch || r.kind == RefKind.remoteBranch) &&
+          ticketStore.idPattern.allMatches(r.name).any((m) => ticketStore.normalizeId(m[0]!) == t.id))
+        r,
+  ];
 }

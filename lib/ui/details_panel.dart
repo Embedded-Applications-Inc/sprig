@@ -8,6 +8,7 @@ import 'dialogs.dart';
 import 'diff_view.dart';
 import 'menus.dart';
 import 'theme.dart';
+import 'ticket_chip.dart';
 
 /// Left side of the bottom area: commit metadata and the changed-files list.
 class DetailsPanel extends StatelessWidget {
@@ -168,10 +169,10 @@ class _CommitHeader extends StatelessWidget {
                     children: [for (final r in refs) RefBadge(ref: r, onMenu: (p) => showActionMenu(context, p, refMenu(actions, c, r)))],
                   ),
                 ),
-              Text(commit.subject, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              Text.rich(ticketSpans(c, commit.subject), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
               if (commit.body.isNotEmpty) ...[
                 const SizedBox(height: 6),
-                Text(commit.body, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                Text.rich(ticketSpans(c, commit.body), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
               ],
               const SizedBox(height: 10),
               Wrap(

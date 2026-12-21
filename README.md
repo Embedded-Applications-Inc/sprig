@@ -24,6 +24,7 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone. The **+** button and a right-click anywhere on the tab line also list recently viewed repositories (most recent first; switching tabs counts as viewing), so a closed tab is one click away.
 - **Collections**: a named set of repositories that opens as a group of tabs. Drag a tab onto a collection's chip, right-click a tab and choose **Add to collection…**, or use **New collection from open tabs…** in the **+** menu. Open a collection from the **+** menu, the tab line's right-click menu or the start page. On the tab bar a group is a colored chip followed by its tabs, which a line in the same color underlines. Click the chip to hide or show the tabs. Right-click it to rename the collection, change its color, reopen repos you closed, close or ungroup the tabs, or delete the collection. Closing one tab keeps it in the collection, and groups (hidden or not) are restored on restart.
 - **Build** (toolbar button, shown for repositories with a `.release.json`): a release build (checks, version, release notes, annotated tag, build, deploy and push, one step at a time) or an incremental build (build and deploy only). The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
+- **Tickets** (toolbar button; the badge counts the open ones): the main area switches from the log to the repository's tickets, with a list on the left and the selected ticket on the right. Tickets are Markdown files in `.tickets/` that you commit with the code. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - Light, dark and system themes.
@@ -126,6 +127,42 @@ Sprig's own [`.release.json`](.release.json) is a working example:
 
 **AI drafts** are set up under **Settings → Release notes AI**. Claude is the only provider so far; others can be added behind the same setting. Sprig calls the Claude API with the first credential it finds: an API key typed in Settings (saved unencrypted in Sprig's settings file), the `ANTHROPIC_API_KEY` environment variable, or a sign-in made with the `ant` command-line tool (`ant auth login`, a Claude Console account). A Claude Team or Pro subscription on claude.ai doesn't include API access; API use is billed through the Console. The model defaults to `claude-opus-5-5`.
 
+## Tickets
+
+The **Tickets** button in the toolbar shows the repository's tickets in place of the log; click it again, or jump to a commit or branch, to go back. **New ticket** asks for a title, a type (task, bug or feature), an assignee (your `git config user.name` by default), labels and a description. The list shows tickets that are open or in progress, yours only, or all of them, and filters as you type.
+
+Each ticket is one Markdown file in `.tickets/`, so tickets are committed, pushed, branched and merged with the code, read fine on the git host, and can be edited by hand:
+
+```markdown
+---
+id: T-12
+title: Blame view loses its scroll position on refresh
+status: in-progress
+type: bug
+assignee: Sam Lee
+labels: [ui, blame]
+created: 2026-12-20
+---
+
+Steps to reproduce, in Markdown.
+
+## Comments
+
+### Sam Lee, 2026-12-21 14:05
+
+Happens only with "whole file" on.
+```
+
+- `status` is `open`, `in-progress` or `done`. Fields Sprig doesn't know (a `priority:` you add by hand, say) are kept when it saves the file. The file keeps its name when the title changes.
+- Sprig never commits a ticket by itself: a new or edited ticket is an uncommitted change like any other file and can go in the same commit as the code. **Commit tickets…** in the Tickets view commits the changes in `.tickets/` and nothing else.
+- **In the log**, the id of a known ticket in a commit message is a chip in the ticket's status color. Hover it for the title, click it to open the ticket. A branch named after a ticket has **Open ticket** in its right-click menu.
+- **Start work** creates `feature/T-12-<title>` (`bugfix/…` for a bug) at HEAD, switches to it and moves an open ticket to In progress. If the branch exists, it switches to it.
+- **Branches and commits** on a ticket lists the branches named after it and the commits on any branch whose message mentions its id. Commits that only change ticket files are left out. Click one to see it in the log.
+- **Numbering** is `T-1`, `T-2`, … A new ticket gets a number above every ticket on any branch this clone has, deleted ones included. Two people can still each create the same number on branches that haven't met; after the merge Sprig shows a warning with **Renumber the newer**. Commits that mention the old id keep pointing at the ticket that kept it.
+- A ticket created on a branch is only on that branch until it is merged, like any other file.
+
+Other trackers (Jira, GitHub and GitLab issues) are planned behind the same interface (`TicketStore` in `lib/tickets/local_store.dart`).
+
 ## Design
 
 Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses your own config, hooks, credential helpers and SSH agent. `GIT_TERMINAL_PROMPT=0` makes sure a remote that needs a password fails with a clear error instead of hanging.
@@ -134,6 +171,7 @@ Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses 
 | --- | --- |
 | `lib/git/` | Models and the git CLI wrapper and parsers |
 | `lib/graph/lanes.dart` | Lane assignment for the commit graph |
+| `lib/tickets/` | Ticket model and the store that keeps tickets as files in `.tickets/` |
 | `lib/repo_controller.dart` | Per-repo state: log, refs, selection, diff loading |
 | `lib/ui/` | Widgets: commit list, graph painter, sidebar, details, diff, dialogs, menus |
 

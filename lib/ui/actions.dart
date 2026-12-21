@@ -7,12 +7,15 @@ import 'package:flutter/services.dart';
 import '../git/models.dart';
 import '../git/repository.dart';
 import '../repo_controller.dart';
+import '../tickets/local_store.dart';
+import '../tickets/models.dart';
 import 'package:path/path.dart' as p;
 
 import 'blame_view.dart';
 import 'dialogs.dart';
 import 'reflog_dialog.dart';
 import 'remotes_dialog.dart';
+import 'ticket_editor.dart';
 
 /// User-facing git actions: each asks for confirmation/input where needed and
 /// then runs through the controller so errors are reported and the view refreshes.
@@ -479,6 +482,112 @@ class RepoActions {
   Future<void> stashDrop(StashEntry s) async {
     if (!await confirm(context, 'Drop stash', 'Delete "${s.message}"? This cannot be undone.', action: 'Drop', danger: true)) return;
     await c.runOp('Dropping stash', () => c.repo.stashDrop(s));
+  }
+
+  // ------------------------------------------------------------ tickets
+
+  Future<void> newTicket() async {
+    final draft = await showTicketEditor(context, defaultAssignee: c.userName);
+    if (draft == null) return;
+    final t = await c.createTicket(draft);
+    if (t != null) c.onMessage?.call('Created ${t.id}');
+  }
+
+  Future<void> editTicket(Ticket t) async {
+    final edited = await showTicketEditor(context, existing: t);
+    if (edited != null) await c.saveTicket(edited);
+  }
+
+  Future<void> setTicketStatus(Ticket t, TicketStatus s) async {
+    if (t.status != s) await c.saveTicket(t.copyWith(status: s));
+  }
+
+  Future<void> addTicketComment(Ticket t, String text) async {
+    if (text.trim().isEmpty) return;
+    await c.saveTicket(
+      t.copyWith(
+        comments: [
+          ...t.comments,
+          TicketComment(author: c.userName, date: DateTime.now(), body: text.trim()),
+        ],
+      ),
+    );
+  }
+
+  Future<void> deleteTicket(Ticket t) async {
+    if (!await confirm(
+      context,
+      'Delete ticket',
+      'Delete ${t.id} "${t.title}"?\n\nIts file ${t.path} is removed. Until you commit that, discarding the change brings the ticket back.',
+      action: 'Delete',
+      danger: true,
+    )) {
+      return;
+    }
+    await c.deleteTicket(t);
+  }
+
+  /// Checks out the branch named after [t], or creates one, and moves an open ticket to In progress.
+  Future<void> startWork(Ticket t) async {
+    final branches = c.branchesFor(t);
+    final existing = branches.where((r) => r.kind == RefKind.localBranch).firstOrNull ?? branches.firstOrNull;
+    if (existing != null) {
+      if (existing.isCurrent) return c.onMessage?.call('Already on ${existing.name}');
+      await checkoutRef(existing);
+    } else {
+      final r = await askText(
+        context,
+        title: 'Start work on ${t.id}',
+        label: 'Branch name',
+        initial: t.branchName,
+        hint:
+            'The branch starts at ${c.state.currentBranch ?? 'HEAD'}.'
+            '${t.status == TicketStatus.open ? ' ${t.id} moves to In progress.' : ''}',
+        checkLabel: 'Switch to the new branch',
+        checkInitial: true,
+        action: 'Start',
+      );
+      if (r == null) return;
+      if (!await c.runOp('Creating branch', () => c.repo.createBranch(r.$1, 'HEAD', checkout: r.$3), success: 'Created branch ${r.$1}')) return;
+    }
+    if (t.status == TicketStatus.open) await c.saveTicket(t.copyWith(status: TicketStatus.inProgress));
+  }
+
+  /// A commit message for uncommitted ticket [files], e.g. "tickets: add T-12; update T-3".
+  static String ticketCommitMessage(List<FileChange> files) {
+    final groups = <String, List<String>>{};
+    for (final f in files) {
+      final verb = switch (f.kind) {
+        ChangeKind.added || ChangeKind.untracked => 'add',
+        ChangeKind.deleted => 'remove',
+        _ => 'update',
+      };
+      final id = RegExp(r'^([A-Za-z][A-Za-z0-9]*-\d+)').firstMatch(f.fileName)?[1]?.toUpperCase() ?? f.fileName;
+      (groups[verb] ??= []).add(id);
+    }
+    return 'tickets: ${[
+      for (final verb in ['add', 'update', 'remove'])
+        if (groups[verb] != null) '$verb ${groups[verb]!.join(', ')}',
+    ].join('; ')}';
+  }
+
+  /// Commits the changes to ticket files and nothing else.
+  Future<void> commitTickets() async {
+    await c.refresh();
+    if (!context.mounted) return;
+    final files = c.ticketChanges;
+    if (files.isEmpty) return c.onMessage?.call('No uncommitted ticket changes');
+    final n = '${files.length} ticket file${files.length == 1 ? '' : 's'}';
+    final r = await askText(
+      context,
+      title: 'Commit tickets',
+      label: 'Message',
+      initial: ticketCommitMessage(files),
+      hint: 'Commits $n in ${LocalTicketStore.folder}/. Other uncommitted changes are left as they are.',
+      action: 'Commit',
+    );
+    if (r == null) return;
+    await c.runOp('Committing tickets', () => c.repo.commit(r.$1, files), success: 'Committed $n');
   }
 
   Future<void> abortOperation() async {

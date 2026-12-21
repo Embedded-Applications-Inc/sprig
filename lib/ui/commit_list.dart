@@ -10,6 +10,7 @@ import 'actions.dart';
 import 'graph_painter.dart';
 import 'menus.dart';
 import 'theme.dart';
+import 'ticket_chip.dart';
 
 const _rowH = 30.0;
 const _authorW = 170.0;
@@ -318,8 +319,10 @@ class _CommitRowState extends State<_CommitRow> {
               ),
             ),
           Expanded(
-            child: Text(
-              commit.subject,
+            // Ticket ids in the subject are chips that open the ticket.
+            child: Text.rich(
+              ticketSpans(c, commit.subject),
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontWeight: isHead ? FontWeight.w600 : null, color: commit.isMerge ? dim : null),
             ),

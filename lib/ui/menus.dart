@@ -40,7 +40,11 @@ Future<void> showActionMenu(BuildContext context, Offset position, List<MenuActi
             enabled: items[i].onTap != null,
             child: Row(
               children: [
-                Icon(items[i].icon ?? Icons.circle_outlined, size: 17, color: items[i].iconColor ?? (items[i].danger ? scheme.error : scheme.onSurfaceVariant)),
+                Icon(
+                  items[i].icon ?? Icons.circle_outlined,
+                  size: 17,
+                  color: items[i].iconColor ?? (items[i].danger ? scheme.error : scheme.onSurfaceVariant),
+                ),
                 const SizedBox(width: 10),
                 // Without a detail, a long label (e.g. a collection's name) is cut short with ….
                 if (items[i].detail == null)
@@ -105,9 +109,15 @@ List<MenuAction> commitMenu(RepoActions a, RepoController c, Commit commit, {Str
 List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
   final cur = c.state.currentBranch;
   final isCur = r.isCurrent;
+  // A branch named after a ticket, e.g. feature/T-12-fix, leads to it.
+  final tickets = [
+    for (final t in c.ticketsIn(r.name)) MenuAction('Open ticket ${t.id}', icon: Icons.task_alt, detail: t.title, onTap: () => c.openTicket(t.id)),
+    if (c.ticketsIn(r.name).isNotEmpty) const MenuAction.divider(),
+  ];
   switch (r.kind) {
     case RefKind.localBranch:
       return [
+        ...tickets,
         MenuAction('Checkout', icon: Icons.login, onTap: isCur ? null : () => a.checkoutRef(r)),
         MenuAction('Merge into ${cur ?? 'HEAD'}', icon: Icons.merge, onTap: isCur ? null : () => a.merge(r.name)),
         MenuAction('Rebase ${cur ?? 'HEAD'} onto ${r.name}', icon: Icons.low_priority, onTap: isCur || cur == null ? null : () => a.rebase(r.name)),
@@ -131,6 +141,7 @@ List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
       ];
     case RefKind.remoteBranch:
       return [
+        ...tickets,
         MenuAction('Checkout as local branch', icon: Icons.login, onTap: () => a.checkoutRef(r)),
         MenuAction('Merge into ${cur ?? 'HEAD'}', icon: Icons.merge, onTap: () => a.merge(r.name)),
         MenuAction('Rebase ${cur ?? 'HEAD'} onto ${r.name}', icon: Icons.low_priority, onTap: cur == null ? null : () => a.rebase(r.name)),

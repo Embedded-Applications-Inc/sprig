@@ -154,7 +154,7 @@ class GitRepository {
   static const _logFormat = '%H$_fs%P$_fs%an$_fs%ae$_fs%at$_fs%cn$_fs%ct$_fs%s$_fs%b$_rs';
 
   /// [revs] are the starting points, e.g. `['HEAD']`, `['--branches', '--remotes']`
-  /// or explicit ref names.
+  /// or explicit ref names. [exclude] drops commits that only touch those paths.
   Future<List<Commit>> log({
     List<String> revs = const ['HEAD'],
     int limit = 2000,
@@ -166,6 +166,7 @@ class GitRepository {
     bool follow = false,
     String? grep,
     String? author,
+    List<String> exclude = const [],
   }) async {
     final args = [
       'log',
@@ -185,6 +186,8 @@ class GitRepository {
       if (path != null) follow ? '--follow' : '--parents',
       ...revs,
       if (path != null) ...['--', path],
+      // Leaves out commits that change nothing outside these paths.
+      if (path == null && exclude.isNotEmpty) ...['--', '.', for (final e in exclude) ':(exclude)$e'],
     ];
     try {
       var commits = parseLog(await run(args));
