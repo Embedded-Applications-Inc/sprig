@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../repo_controller.dart';
 import '../tickets/config.dart';
@@ -6,6 +7,7 @@ import '../tickets/jira.dart';
 import '../tickets/local_store.dart';
 import '../tickets/store.dart';
 import 'actions.dart';
+import 'menus.dart';
 import 'theme.dart';
 
 /// Chooses where the repository's tickets live (local files or Jira) and signs in to Jira.
@@ -56,6 +58,30 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
   }
 
   String? get _siteUrl => normalizeJiraSite(_site.text);
+
+  /// The Jira settings of the other repositories Sprig knows, to copy from:
+  /// each distinct setting once, with the names of the repositories that use it.
+  late final List<({TicketsConfig config, List<String> repos})> _others = () {
+    final found = <String, ({TicketsConfig config, List<String> repos})>{};
+    for (final path in c.otherRepos?.call() ?? const <String>[]) {
+      final cfg = TicketsConfig.read(path);
+      if (!cfg.isJira || cfg.site.isEmpty || cfg.project.isEmpty) continue;
+      found.putIfAbsent(cfg.signature, () => (config: cfg, repos: <String>[])).repos.add(p.basename(path));
+    }
+    return found.values.toList();
+  }();
+
+  void _copyFrom(TicketsConfig cfg) {
+    setState(() {
+      _provider = TicketsConfig.jira;
+      _site.text = cfg.site;
+      _project.text = cfg.project;
+      _jql.text = cfg.jql;
+      _result = null;
+    });
+    // The sign-in is kept per site, so one saved for that site applies here too.
+    _loadSaved();
+  }
 
   /// Looks up the sign-in saved for the site as typed, and fills in its email.
   Future<void> _loadSaved() async {
@@ -183,6 +209,25 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
                   ],
                 ),
               ),
+              if (_others.isNotEmpty)
+                Builder(
+                  builder: (context) => TextButton.icon(
+                    icon: const Icon(Icons.copy_all_outlined, size: 18),
+                    label: const Text('Copy the settings of another repository…'),
+                    onPressed: () {
+                      final box = context.findRenderObject() as RenderBox;
+                      showActionMenu(context, box.localToGlobal(Offset(0, box.size.height)), [
+                        for (final o in _others)
+                          MenuAction(
+                            '${o.config.project} at ${Uri.tryParse(o.config.site)?.host ?? o.config.site}',
+                            icon: Icons.cloud_outlined,
+                            detail: 'used by ${o.repos.take(3).join(', ')}${o.repos.length > 3 ? ' and ${o.repos.length - 3} more' : ''}',
+                            onTap: () => _copyFrom(o.config),
+                          ),
+                      ]);
+                    },
+                  ),
+                ),
               if (jira) ...[
                 const SizedBox(height: 10),
                 Row(

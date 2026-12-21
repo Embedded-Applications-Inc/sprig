@@ -49,6 +49,10 @@ class FakeJira {
   final bodies = <Map<String, dynamic>>[];
   var _next = 1;
 
+  /// False for a site without Jira Software: no sprint field, and asking for sprints is an error.
+  bool hasSprints = true;
+  static const sprintField = 'customfield_10020';
+
   String get site => 'http://127.0.0.1:${_server.port}';
 
   static Map<String, dynamic> _status(String name) => {
@@ -69,6 +73,7 @@ class FakeJira {
     bool mine = false,
     Object? description,
     List<String> labels = const [],
+    List<(int, String, String)> sprints = const [],
   }) {
     final key = 'SPRIG-${_next++}';
     issues[key] = {
@@ -80,6 +85,10 @@ class FakeJira {
       'created': '2026-12-20T10:00:00.000-0800',
       'description': description,
       'comment': {'comments': <Map<String, dynamic>>[], 'total': 0},
+      if (sprints.isNotEmpty)
+        sprintField: [
+          for (final (id, name, state) in sprints) {'id': id, 'name': name, 'state': state, 'boardId': 1},
+        ],
     };
     return key;
   }
@@ -135,6 +144,23 @@ class FakeJira {
       return reply(401, {'code': 401, 'message': 'Unauthorized; scope does not match'});
     }
     final issue = RegExp(r'^/rest/api/3/issue/([^/]+)(/transitions|/comment)?$').firstMatch(path);
+    if (path == '/rest/api/3/field') {
+      return reply(200, [
+        {
+          'id': 'summary',
+          'name': 'Summary',
+          'custom': false,
+          'schema': {'type': 'string', 'system': 'summary'},
+        },
+        if (hasSprints)
+          {
+            'id': sprintField,
+            'name': 'Sprint',
+            'custom': true,
+            'schema': {'type': 'array', 'items': 'json', 'custom': 'com.pyxis.greenhopper.jira:gh-sprint'},
+          },
+      ]);
+    }
     if (path == '/rest/api/3/myself') {
       return reply(200, {'accountId': 'acc-1', 'displayName': 'Sam Lee'});
     }
@@ -161,8 +187,15 @@ class FakeJira {
           'errorMessages': ["The value '$asked' does not exist for the field 'project'."],
         });
       }
+      final jql = '${body['jql']}';
+      if (jql.contains('sprint') && !hasSprints) {
+        return reply(400, {
+          'errorMessages': ["Field 'sprint' does not exist or you do not have permission to view it."],
+        });
+      }
+      bool running(String k) => (issues[k]![sprintField] as List? ?? const []).any((s) => (s as Map)['state'] == 'active');
       // Two issues a page, newest first, to exercise paging.
-      final keys = issues.keys.toList().reversed.toList();
+      final keys = issues.keys.toList().reversed.where((k) => !jql.contains('openSprints()') || running(k)).toList();
       final from = int.tryParse('${body['nextPageToken'] ?? 0}') ?? 0;
       final page = keys.skip(from).take(2).toList();
       final last = from + 2 >= keys.length;
@@ -387,7 +420,8 @@ void main() {
     test('lists the project\'s issues, page by page', () async {
       final list = await store.load();
       expect(list.map((t) => t.id), ['SPRIG-3', 'SPRIG-2', 'SPRIG-1']);
-      expect(jira.requests.where((r) => r.endsWith('/search/jql')), hasLength(2));
+      // Two pages of the project's issues, then one more search for the running sprint.
+      expect(jira.requests.where((r) => r.endsWith('/search/jql')), hasLength(3));
       expect(store.userName, 'Sam Lee');
       expect(store.userId, 'acc-1');
 
@@ -513,6 +547,35 @@ void main() {
       // The token is never sent over plain http to another machine.
       final plain = JiraTicketStore(JiraClient('http://jira.example.com', () async => const JiraCredentials(_email, _token)), 'SPRIG');
       await expectLater(plain.load(), throwsA(isA<TicketStoreException>().having((e) => e.message, 'message', contains('https'))));
+    });
+
+    test('sprints come with the tickets, and the running sprint is listed in full', () async {
+      // The project has moved on since the sprint's issues were last touched.
+      final old = jira.add('Left over in the sprint', sprints: [(1, 'Sprint 1', 'closed'), (2, 'Sprint 2', 'active')]);
+      jira.add('Planned', sprints: [(3, 'Sprint 3', 'future')]);
+      for (var i = 0; i < 4; i++) {
+        jira.add('Newer $i');
+      }
+      final few = JiraTicketStore(JiraClient(jira.site, () async => const JiraCredentials(_email, _token), gateway: jira.site), 'SPRIG', limit: 4);
+      final list = await few.load();
+      expect(list.take(4).map((t) => t.title), ['Newer 3', 'Newer 2', 'Newer 1', 'Newer 0']);
+      final inSprint = list.firstWhere((t) => t.id == old, orElse: () => fail('the running sprint\'s issue is missing'));
+      expect(inSprint.sprints.map((s) => '${s.name} ${s.state}'), ['Sprint 1 closed', 'Sprint 2 active']);
+      expect(inSprint.sprint?.name, 'Sprint 2');
+      expect(list.where((t) => t.sprints.isEmpty), hasLength(4));
+      // The description fetch keeps them.
+      expect((await few.fetch(inSprint)).sprints, hasLength(2));
+      expect(jira.requests.where((r) => r == 'GET /rest/api/3/field'), hasLength(1));
+      await few.load();
+      expect(jira.requests.where((r) => r == 'GET /rest/api/3/field'), hasLength(1), reason: 'the sprint field is looked up once');
+    });
+
+    test('a site without sprints loads the same, without them', () async {
+      jira.hasSprints = false;
+      final list = await store.load();
+      expect(list, hasLength(3));
+      expect(list.every((t) => t.sprints.isEmpty), isTrue);
+      expect(jira.bodies.where((b) => '${b['jql']}'.contains('sprint')), isEmpty);
     });
 
     test('a token made with scopes goes through the gateway', () async {
@@ -643,7 +706,7 @@ void main() {
     tearDown(() async {
       c.dispose();
       await jira.stop();
-      await dir.delete(recursive: true);
+      await _removeTemp(dir);
     });
 
     test('.tickets.json is read and written', () async {
@@ -792,6 +855,84 @@ void main() {
       });
     }, timeout: slow);
 
+    testWidgets('the sprint filter, and copying the settings of another repository', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Future<void> settle([int rounds = 8]) async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        for (var i = 0; i < rounds; i++) {
+          await Future.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+        }
+      }
+
+      await tester.runAsync(() async {
+        HttpOverrides.global = null;
+        jira.add('In the sprint', sprints: [(2, 'Sprint 2', 'active')]);
+        jira.add('Done last sprint', status: 'Done', sprints: [(1, 'Sprint 1', 'closed')]);
+        // Another repository Sprig knows, set up for a different project on another site.
+        final other = await Directory.systemTemp.createTemp('sprig_jira_other');
+        addTearDown(() => other.delete(recursive: true).catchError((_) => other));
+        await const TicketsConfig(
+          provider: TicketsConfig.jira,
+          site: 'https://example.atlassian.net',
+          project: 'ABC',
+          jql: 'project = ABC',
+        ).write(other.path);
+        c.otherRepos = () => [other.path, p.join(other.path, 'not-a-repo')];
+
+        await accounts.setJira(jira.site, _email, _token);
+        await c.refresh(selectHead: true);
+        await loaded();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: Scaffold(body: RepoPage(c: c, sidebarMaxRows: 15)),
+          ),
+        );
+        await settle();
+        await tester.tap(find.text('Tickets'));
+        await settle();
+
+        // The project has sprints, so the filter is there; it starts on everything.
+        expect(find.text('All sprints'), findsOneWidget);
+        expect(find.text('Tickets: support Jira'), findsWidgets);
+        expect(find.text('In the sprint'), findsWidgets);
+
+        await tester.tap(find.text('All sprints'));
+        await settle(3);
+        expect(find.text('Sprint 1'), findsOneWidget);
+        expect(find.text('Not in a sprint'), findsOneWidget);
+        await tester.tap(find.text('Running sprint'));
+        await settle(3);
+        expect(find.text('Running sprint'), findsOneWidget);
+        expect(find.text('In the sprint'), findsWidgets);
+        expect(find.text('Tickets: support Jira'), findsNothing);
+        expect(find.text('Blame view loses its scroll position'), findsNothing);
+
+        // The tracker dialog offers the other repository's settings.
+        final ctx = tester.element(find.byType(RepoPage));
+        RepoActions(ctx, c).trackerSettings();
+        await settle();
+        await tester.tap(find.text('Copy the settings of another repository…'));
+        await settle(3);
+        expect(find.text('used by ${p.basename(other.path)}'), findsOneWidget);
+        await tester.tap(find.text('ABC at example.atlassian.net'));
+        await settle(3);
+        String field(String label) => tester.widget<TextField>(find.widgetWithText(TextField, label)).controller!.text;
+        expect(field('Site'), 'https://example.atlassian.net');
+        expect(field('Project key'), 'ABC');
+        expect(field('Issues to list (JQL, optional)'), 'project = ABC');
+        Navigator.of(ctx).pop();
+
+        await tester.pumpWidget(const SizedBox());
+        await settle(20);
+      });
+    }, timeout: slow);
+
     // The body runs inside runAsync: the view starts real git processes and
     // talks to the fake server, and those only finish cleanly on the real clock.
     testWidgets('the Tickets view shows Jira\'s tickets and statuses', (tester) async {
@@ -858,4 +999,17 @@ void main() {
       });
     }, timeout: slow);
   });
+}
+
+/// Deletes a test's temporary repository. On Windows a git process that is still
+/// winding down keeps the folder in use for a moment, so this tries for a while.
+Future<void> _removeTemp(Directory dir) async {
+  for (var i = 0; i < 15; i++) {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+      return;
+    } on FileSystemException {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+  }
 }

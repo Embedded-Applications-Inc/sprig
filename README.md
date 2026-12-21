@@ -165,6 +165,7 @@ Happens only with "whole file" on.
 
 A repository can use a Jira Cloud project instead of local files. The gear on the line above the ticket list (or **Use Jira instead…** when there are no tickets yet) opens **Ticket tracker**: pick Jira, enter the site (`https://yourcompany.atlassian.net`) and the project key, then your Atlassian email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). **Test connection** checks the sign-in and the project before anything is saved.
 
+- **Copy the settings of another repository…** in the dialog lists the Jira settings of the other repositories Sprig knows (open tabs and recent ones) and fills the form from the one you pick, for when several repositories share a project or a site. The sign-in is kept per site, so one saved for that site is used here too.
 - The site, project and an optional JQL filter go in `.tickets.json` in the repository's root, which you commit so everyone on the repository uses the same tracker:
 
   ```json
@@ -176,6 +177,7 @@ A repository can use a Jira Cloud project instead of local files. The gear on th
 - The project has to exist in Jira already. For a key Jira doesn't know (or a project you can't see), Sprig says so and what to do: create a project with that key in Jira, or choose **Local files** for the repository.
 - The list shows the project's 300 most recently updated issues, or what the JQL filter selects, and is fetched again every few minutes, when you open the view, and with the reload button. Nothing is written to the repository.
 - Everything above works the same: chips for `SPRIG-12` in commit messages, **Start work** (`feature/SPRIG-12-<summary>`, `bugfix/…` for a Bug), the branches and commits of a ticket, comments. **Open in Jira** in a ticket's menu shows it in the browser.
+- **Sprints**: where the project's issues are in sprints, a sprint filter appears on the line above the list: all sprints, the running sprint, any one sprint, or issues not in a sprint. It combines with Open / Mine / All and the text filter. The running sprint is always listed in full, even where its issues aren't among the 300 most recently updated (not with a JQL filter of your own, which lists exactly what it selects). A ticket shows the sprint it is in. Sprig doesn't move issues between sprints.
 - The status button lists the statuses Jira's workflow allows from where the issue is. Colors follow Jira's three status categories (to do, in progress, done).
 - A new issue gets one of the project's issue types and can be assigned to you. Sprig doesn't set other fields, so a project that requires more on creation will refuse it with Jira's message; create such issues in Jira. Sprig doesn't delete Jira issues.
 - Descriptions and comments are converted between Jira's rich text and Markdown. A description with something Markdown here can't hold (a table, an image, a panel, a mention) is shown with a placeholder and can't be edited in Sprig, so that saving never drops it. An edit sends only the fields you changed.

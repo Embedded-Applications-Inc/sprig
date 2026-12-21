@@ -220,27 +220,38 @@ class JiraTicketStore implements TicketStore {
   /// The project's name; throws if it doesn't exist or can't be seen.
   Future<String> projectName() async => '${(await _project())['name'] ?? project}';
 
-  @override
-  Future<List<Ticket>> load() async {
-    if (userId.isEmpty) await signIn();
+  /// The id of the field that holds an issue's sprints (it differs from site
+  /// to site), looked up once; null on a site without sprints.
+  String? _sprintField;
+  bool _sprintFieldKnown = false;
+
+  Future<void> _findSprintField() async {
+    if (_sprintFieldKnown) return;
+    try {
+      final fields = await client.send('GET', '/rest/api/3/field') as List;
+      final sprint = fields.whereType<Map>().where((f) => (f['schema'] as Map?)?['custom'] == 'com.pyxis.greenhopper.jira:gh-sprint').firstOrNull;
+      _sprintField = sprint?['id'] as String?;
+      _sprintFieldKnown = true;
+    } on TicketStoreException catch (e) {
+      if (e.needsSignIn) rethrow;
+      // Sprints are an extra: without the field list, the tickets still load.
+    }
+  }
+
+  List<String> get _fieldsForList => [..._listFields, ?_sprintField];
+
+  /// The issues [query] finds, at most [limit].
+  Future<List<Ticket>> _search(String query) async {
     final out = <Ticket>[];
     String? next;
     do {
-      final Map page;
-      try {
-        page =
-            await client.send(
-                  'POST',
-                  '/rest/api/3/search/jql',
-                  body: {'jql': _query, 'maxResults': 100, 'fields': _listFields, 'nextPageToken': ?next},
-                )
-                as Map;
-      } on TicketStoreException catch (e) {
-        if (e.needsSignIn) rethrow;
-        // Searching a project that isn't there fails with a query error; say the plain thing instead.
-        await _project();
-        rethrow;
-      }
+      final page =
+          await client.send(
+                'POST',
+                '/rest/api/3/search/jql',
+                body: {'jql': query, 'maxResults': 100, 'fields': _fieldsForList, 'nextPageToken': ?next},
+              )
+              as Map;
       for (final i in page['issues'] as List? ?? const []) {
         out.add(_ticket(i as Map, detailed: false));
       }
@@ -250,10 +261,43 @@ class JiraTicketStore implements TicketStore {
   }
 
   @override
+  Future<List<Ticket>> load() async {
+    if (userId.isEmpty) await signIn();
+    await _findSprintField();
+    final List<Ticket> out;
+    try {
+      out = await _search(_query);
+    } on TicketStoreException catch (e) {
+      if (e.needsSignIn) rethrow;
+      // Searching a project that isn't there fails with a query error; say the plain thing instead.
+      await _project();
+      rethrow;
+    }
+    // The running sprint is listed in full, even where its issues aren't among the most recently updated.
+    if (_sprintField != null && (jql ?? '').trim().isEmpty) {
+      try {
+        final have = {for (final t in out) t.id};
+        out.addAll((await _search('project = "$project" AND sprint in openSprints() ORDER BY updated DESC')).where((t) => have.add(t.id)));
+      } on TicketStoreException catch (e) {
+        if (e.needsSignIn) rethrow;
+        // A project without a board has no sprints to ask for.
+      }
+    }
+    return out;
+  }
+
+  @override
   Future<Ticket> fetch(Ticket ticket) => _get(ticket.id);
 
   Future<Ticket> _get(String key) async => _ticket(
-    await client.send('GET', '/rest/api/3/issue/${Uri.encodeComponent(key)}', query: {'fields': _allFields.join(',')}) as Map,
+    await client.send(
+          'GET',
+          '/rest/api/3/issue/${Uri.encodeComponent(key)}',
+          query: {
+            'fields': [..._allFields, ?_sprintField].join(','),
+          },
+        )
+        as Map,
     detailed: true,
   );
 
@@ -286,7 +330,25 @@ class JiraTicketStore implements TicketStore {
       ],
       url: '${client.site}/browse/$key',
       detailed: detailed,
+      sprints: _sprints(f[_sprintField]),
     );
+  }
+
+  /// An issue's sprints, oldest first. Jira Cloud sends objects; older servers sent one
+  /// text per sprint ("…[id=37,name=Sprint 5,state=ACTIVE,…]"), which is read as well.
+  static List<TicketSprint> _sprints(Object? value) {
+    final out = <TicketSprint>[];
+    for (final v in value is List ? value : const []) {
+      if (v is Map) {
+        out.add(TicketSprint(id: '${v['id'] ?? v['name']}', name: '${v['name'] ?? ''}', state: '${v['state'] ?? ''}'.toLowerCase()));
+      } else if (v is String) {
+        String? part(String key) => RegExp(r'[\[,]' + key + r'=([^,\]]*)').firstMatch(v)?[1];
+        final name = part('name');
+        if (name != null) out.add(TicketSprint(id: part('id') ?? name, name: name, state: (part('state') ?? '').toLowerCase()));
+      }
+    }
+    out.sort((a, b) => (int.tryParse(a.id) ?? 0).compareTo(int.tryParse(b.id) ?? 0));
+    return out;
   }
 
   static TicketStatus _status(Object? categoryKey) => switch (categoryKey) {

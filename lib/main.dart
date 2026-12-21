@@ -173,7 +173,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   RepoController _newTab(String root) {
     final c = RepoController(GitRepository(root))
       ..onMessage = _toast
-      ..accounts = _accounts;
+      ..accounts = _accounts
+      ..otherRepos = () => {for (final t in _tabs) t.repo.path, ..._recent}.where((r) => r != root).toList();
     // Remember each repository's log view (branches shown, walk options).
     final saved = widget.prefs.getString('view:$root');
     if (saved != null) {
