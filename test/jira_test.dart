@@ -154,6 +154,13 @@ class FakeJira {
       });
     }
     if (path == '/rest/api/3/search/jql' && req.method == 'POST') {
+      // As Jira does, refuse a query for a project that isn't there.
+      final asked = RegExp(r'project = "([^"]+)"').firstMatch('${body['jql']}')?[1];
+      if (asked != null && asked != 'SPRIG') {
+        return reply(400, {
+          'errorMessages': ["The value '$asked' does not exist for the field 'project'."],
+        });
+      }
       // Two issues a page, newest first, to exercise paging.
       final keys = issues.keys.toList().reversed.toList();
       final from = int.tryParse('${body['nextPageToken'] ?? 0}') ?? 0;
@@ -488,10 +495,19 @@ void main() {
               .having((e) => e.message, 'message', contains("didn't accept")),
         ),
       );
-      await expectLater(
-        storeWith(_token, project: 'NOPE').projectName(),
-        throwsA(isA<TicketStoreException>().having((e) => e.message, 'message', contains("No project could be found with key 'NOPE'"))),
-      );
+      // A project that isn't there: say what to do, whichever request ran into it.
+      final noProject = isA<TicketStoreException>()
+          .having((e) => e.noProject, 'noProject', isTrue)
+          .having((e) => e.needsSettings, 'needsSettings', isTrue)
+          .having((e) => e.needsSignIn, 'needsSignIn', isFalse)
+          .having(
+            (e) => e.message,
+            'message',
+            allOf(contains('no project with the key NOPE'), contains('Create a project with that key in Jira'), contains('use Local files')),
+          );
+      await expectLater(storeWith(_token, project: 'NOPE').projectName(), throwsA(noProject));
+      await expectLater(storeWith(_token, project: 'NOPE').load(), throwsA(noProject));
+      await expectLater(storeWith(_token, project: 'NOPE').types(), throwsA(noProject));
       final none = JiraTicketStore(JiraClient(jira.site, () async => null), 'SPRIG');
       await expectLater(none.load(), throwsA(isA<TicketStoreException>().having((e) => e.needsSignIn, 'needsSignIn', isTrue)));
       // The token is never sent over plain http to another machine.
@@ -647,7 +663,7 @@ void main() {
       await loaded();
       expect(c.ticketStore.isLocal, isFalse);
       expect(c.tickets, isEmpty);
-      expect(c.ticketsNeedSignIn, isTrue);
+      expect(c.ticketsNeedSettings, isTrue);
       expect(c.ticketsError, contains('no Jira sign-in'));
 
       await accounts.setJira(jira.site, _email, _token);

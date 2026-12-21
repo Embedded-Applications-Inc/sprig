@@ -94,14 +94,16 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
     });
     String text;
     var ok = false;
+    String? who;
     try {
       final store = _store();
-      final who = await store.signIn();
+      who = await store.signIn();
       final name = await store.projectName();
       text = 'Signed in as $who. Project ${store.project} is "$name".';
       ok = true;
     } on TicketStoreException catch (e) {
-      text = e.message;
+      // When only the project is wrong, say that the sign-in itself is fine.
+      text = who == null ? e.message : 'Signed in as $who, so the email and token are fine.\n\n${e.message}';
     }
     if (!mounted) return;
     setState(() {

@@ -161,9 +161,9 @@ class _TicketsViewState extends State<TicketsView> {
             onColor: scheme.onErrorContainer,
             icon: Icons.error_outline,
             text: c.ticketsError!,
-            action: c.ticketsNeedSignIn ? 'Sign in…' : 'Retry',
-            tooltip: c.ticketsNeedSignIn ? 'Open the tracker settings' : 'Fetch the tickets again',
-            onAction: c.ticketsNeedSignIn ? actions.trackerSettings : c.reloadTickets,
+            action: c.ticketsNeedSettings ? 'Tracker settings…' : 'Retry',
+            tooltip: c.ticketsNeedSettings ? 'Sign in, pick another project, or go back to local files' : 'Fetch the tickets again',
+            onAction: c.ticketsNeedSettings ? actions.trackerSettings : c.reloadTickets,
           ),
         for (final id in c.duplicateTicketIds) _DuplicateBanner(c: c, id: id),
         if (changes.isNotEmpty)

@@ -110,6 +110,7 @@ class JiraClient {
         scope ? _scopeProblem : _problem(res.statusCode, said),
         needsSignIn: res.statusCode == 401 || scope,
         missingScope: scope,
+        status: res.statusCode,
       );
     } on TimeoutException {
       throw TicketStoreException('$host took too long to answer.');
@@ -200,9 +201,24 @@ class JiraTicketStore implements TicketStore {
     return userName;
   }
 
+  /// The project as Jira describes it. A project that isn't there (or that
+  /// the user can't see: Jira doesn't say which) is reported with what to do about it.
+  Future<Map> _project() async {
+    try {
+      return await client.send('GET', '/rest/api/3/project/${Uri.encodeComponent(project)}') as Map;
+    } on TicketStoreException catch (e) {
+      if (e.status != 404) rethrow;
+      throw TicketStoreException(
+        'There is no project with the key $project on ${client.host}, or you don\'t have access to it. '
+        'Create a project with that key in Jira, or use Local files for this repository instead.',
+        noProject: true,
+        status: 404,
+      );
+    }
+  }
+
   /// The project's name; throws if it doesn't exist or can't be seen.
-  Future<String> projectName() async =>
-      '${(await client.send('GET', '/rest/api/3/project/${Uri.encodeComponent(project)}') as Map)['name'] ?? project}';
+  Future<String> projectName() async => '${(await _project())['name'] ?? project}';
 
   @override
   Future<List<Ticket>> load() async {
@@ -210,9 +226,21 @@ class JiraTicketStore implements TicketStore {
     final out = <Ticket>[];
     String? next;
     do {
-      final page =
-          await client.send('POST', '/rest/api/3/search/jql', body: {'jql': _query, 'maxResults': 100, 'fields': _listFields, 'nextPageToken': ?next})
-              as Map;
+      final Map page;
+      try {
+        page =
+            await client.send(
+                  'POST',
+                  '/rest/api/3/search/jql',
+                  body: {'jql': _query, 'maxResults': 100, 'fields': _listFields, 'nextPageToken': ?next},
+                )
+                as Map;
+      } on TicketStoreException catch (e) {
+        if (e.needsSignIn) rethrow;
+        // Searching a project that isn't there fails with a query error; say the plain thing instead.
+        await _project();
+        rethrow;
+      }
       for (final i in page['issues'] as List? ?? const []) {
         out.add(_ticket(i as Map, detailed: false));
       }
@@ -271,7 +299,7 @@ class JiraTicketStore implements TicketStore {
 
   @override
   Future<List<String>> types() async {
-    final p = await client.send('GET', '/rest/api/3/project/${Uri.encodeComponent(project)}') as Map;
+    final p = await _project();
     return [
       for (final t in p['issueTypes'] as List? ?? const [])
         if (t is Map && t['subtask'] != true) '${t['name']}',

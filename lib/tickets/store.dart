@@ -20,7 +20,17 @@ class TicketStoreException implements Exception {
 
   /// True when the sign-in was accepted but its token isn't allowed to do this.
   final bool missingScope;
-  TicketStoreException(this.message, {this.needsSignIn = false, this.missingScope = false});
+
+  /// True when the tracker has no such project, or none the user can see.
+  final bool noProject;
+
+  /// The HTTP status of the tracker's reply, when the problem was one.
+  final int? status;
+  TicketStoreException(this.message, {this.needsSignIn = false, this.missingScope = false, this.noProject = false, this.status});
+
+  /// True when the tracker settings are where to put it right: a missing or
+  /// refused sign-in, or a project that isn't there.
+  bool get needsSettings => needsSignIn || noProject;
 
   @override
   String toString() => message;

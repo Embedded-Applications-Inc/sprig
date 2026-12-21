@@ -77,9 +77,10 @@ class RepoController extends ChangeNotifier {
   /// True while a tracker's tickets are being fetched.
   bool ticketsLoading = false;
 
-  /// Why the tracker's tickets couldn't be fetched, and whether signing in is what it takes.
+  /// Why the tracker's tickets couldn't be fetched, and whether the tracker settings are where to
+  /// put it right (a sign-in that is missing or refused, a project that isn't there).
   String? ticketsError;
-  bool ticketsNeedSignIn = false;
+  bool ticketsNeedSettings = false;
   DateTime? _ticketsLoadedAt;
   int _ticketsToken = 0;
 
@@ -636,7 +637,7 @@ class RepoController extends ChangeNotifier {
     selectedTicketKey = null;
     ticketsLoading = false;
     ticketsError = null;
-    ticketsNeedSignIn = false;
+    ticketsNeedSettings = false;
     _ticketsLoadedAt = null;
     if (cfg.isJira && cfg.site.isNotEmpty && cfg.project.isNotEmpty) {
       ticketStore = JiraTicketStore(
@@ -652,7 +653,7 @@ class RepoController extends ChangeNotifier {
     ticketStore = LocalTicketStore(repo.path);
     if (cfg.isJira) {
       ticketsError = '${TicketsConfig.fileName} names Jira but not the site and project.';
-      ticketsNeedSignIn = true;
+      ticketsNeedSettings = true;
     } else if (cfg.provider != TicketsConfig.local) {
       ticketsError = 'This version of Sprig doesn\'t know the "${cfg.provider}" tracker in ${TicketsConfig.fileName}. Showing local tickets.';
     }
@@ -705,13 +706,13 @@ class RepoController extends ChangeNotifier {
       };
       _setTickets([for (final t in list) had[t.id] == null ? t : t.withDetailsFrom(had[t.id]!)]);
       ticketsError = null;
-      ticketsNeedSignIn = false;
+      ticketsNeedSettings = false;
       final selected = selectedTicket;
       if (selected != null && showTickets) unawaited(_fetchDetails(selected));
     } on TicketStoreException catch (e) {
       if (token != _ticketsToken) return;
       ticketsError = e.message;
-      ticketsNeedSignIn = e.needsSignIn;
+      ticketsNeedSettings = e.needsSettings;
     } finally {
       if (token == _ticketsToken) {
         // Also after a failure, so a tracker that is down isn't asked again on every refresh.
@@ -805,9 +806,9 @@ class RepoController extends ChangeNotifier {
       onMessage?.call('Could not write the ticket: ${e.osError?.message ?? e.message}', isError: true);
     } on TicketStoreException catch (e) {
       onMessage?.call(e.message, isError: true);
-      if (e.needsSignIn) {
+      if (e.needsSettings) {
         ticketsError = e.message;
-        ticketsNeedSignIn = true;
+        ticketsNeedSettings = true;
         _notify();
       }
     }
