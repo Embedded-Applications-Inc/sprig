@@ -99,7 +99,7 @@ The Build dialog offers a **Release build** or an **Incremental build**. A relea
 6. **Deploy**: copies the newest file matching each artifact, renamed like `sprig-v0.3.0-0-main-ab12cd3-20261217-windows-x64.zip`, to each ticked target, with the notes beside it as `…_notes.md`.
 7. **Push**: pushes the branch and the tag together.
 
-An incremental build runs only the checks, build and deploy steps, on what is in the working tree, with no version change, tag or push. It is numbered after the last release, like `v0.3.0.4`, where the last number is the commits since that tag as `git describe` counts them, merges included. A build script that stamps its version from `git describe` produces the same number. Sprig also passes it to the build command as `SPRIG_BUILD_NUMBER`. Building again without a new commit keeps the number.
+An incremental build runs only the checks, build and deploy steps, on what is in the working tree, with no version change, tag or push. It is numbered after the last release, like `v0.3.0.4`, where the last number is the commits since that tag as `git describe` counts them, merges included. A build script that stamps its version from `git describe` produces the same number. Building again without a new commit keeps the number.
 
 Sprig's own [`.release.json`](.release.json) is a working example:
 
