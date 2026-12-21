@@ -10,6 +10,7 @@ import 'release_dialog.dart';
 import 'sidebar.dart';
 import 'split.dart';
 import 'search_options.dart';
+import 'tickets_view.dart';
 import 'view_menu.dart';
 
 class FetchIntent extends Intent {
@@ -100,20 +101,27 @@ class _RepoPageState extends State<RepoPage> {
                       minFirst: 160,
                       minSecond: 500,
                       first: Sidebar(c: c, maxRows: widget.sidebarMaxRows),
-                      second: SplitPane(
-                        axis: Axis.vertical,
-                        initial: 0.52,
-                        minFirst: 120,
-                        minSecond: 160,
-                        first: CommitList(c: c),
-                        second: SplitPane(
-                          axis: Axis.horizontal,
-                          initial: 0.36,
-                          minFirst: 260,
-                          minSecond: 300,
-                          first: DetailsPanel(c: c),
-                          second: DiffPane(c: c),
-                        ),
+                      // Both stay built, so the log keeps its scroll position and pane sizes while the tickets are shown.
+                      second: IndexedStack(
+                        index: c.showTickets ? 1 : 0,
+                        children: [
+                          SplitPane(
+                            axis: Axis.vertical,
+                            initial: 0.52,
+                            minFirst: 120,
+                            minSecond: 160,
+                            first: CommitList(c: c),
+                            second: SplitPane(
+                              axis: Axis.horizontal,
+                              initial: 0.36,
+                              minFirst: 260,
+                              minSecond: 300,
+                              first: DetailsPanel(c: c),
+                              second: DiffPane(c: c),
+                            ),
+                          ),
+                          TicketsView(c: c),
+                        ],
                       ),
                     ),
                   ),
@@ -135,11 +143,14 @@ class _RepoPageState extends State<RepoPage> {
     // Drop button labels on narrow windows so the toolbar never overflows.
     final winW = MediaQuery.sizeOf(context).width;
     final compact = winW < 1150;
-    Widget tool(IconData icon, String label, String tip, VoidCallback? onTap, {int? badge}) => Tooltip(
+    Widget tool(IconData icon, String label, String tip, VoidCallback? onTap, {int? badge, bool selected = false}) => Tooltip(
       message: tip,
       child: TextButton(
         onPressed: busy ? null : onTap,
-        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14)),
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+          backgroundColor: selected ? scheme.primaryContainer.withValues(alpha: 0.6) : null,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -202,50 +213,69 @@ class _RepoPageState extends State<RepoPage> {
               badge: c.unreleased,
             ),
           ],
-          const Spacer(),
-          SizedBox(
-            width: winW < 1450 ? 250 : 320,
-            child: TextField(
-              controller: _search,
-              focusNode: _searchFocus,
-              onChanged: c.setFilter,
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                hintText: 'Search message, author, hash, ref  (Ctrl+F)',
-                prefixIcon: const Icon(Icons.search, size: 18),
-                prefixIconConstraints: const BoxConstraints(minWidth: 34),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (c.pathSearching)
-                      const Padding(
-                        padding: EdgeInsets.only(right: 4),
-                        child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+          const VerticalDivider(indent: 12, endIndent: 12),
+          tool(
+            Icons.task_alt,
+            'Tickets',
+            c.showTickets ? 'Back to the log' : 'Show this repository\'s tickets',
+            () => c.setShowTickets(!c.showTickets),
+            badge: c.openTicketCount,
+            selected: c.showTickets,
+          ),
+          // The search, branch view and reflog belong to the log.
+          if (c.showTickets)
+            const Spacer()
+          else ...[
+            // The search box is the first to give way when the window is too narrow for everything.
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: winW < 1450 ? 250 : 320),
+                  child: TextField(
+                    controller: _search,
+                    focusNode: _searchFocus,
+                    onChanged: c.setFilter,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: 'Search message, author, hash, ref  (Ctrl+F)',
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      prefixIconConstraints: const BoxConstraints(minWidth: 34),
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (c.pathSearching)
+                            const Padding(
+                              padding: EdgeInsets.only(right: 4),
+                              child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+                            ),
+                          if (c.filterError != null)
+                            Tooltip(
+                              message: 'Invalid regex: ${c.filterError}',
+                              child: Icon(Icons.error_outline, size: 16, color: Theme.of(context).colorScheme.error),
+                            ),
+                          if (c.filter.isNotEmpty)
+                            IconButton(
+                              tooltip: 'Clear',
+                              icon: const Icon(Icons.close, size: 16),
+                              onPressed: () {
+                                _search.clear();
+                                c.setFilter('');
+                              },
+                            ),
+                          SearchOptionsButton(c: c),
+                        ],
                       ),
-                    if (c.filterError != null)
-                      Tooltip(
-                        message: 'Invalid regex: ${c.filterError}',
-                        child: Icon(Icons.error_outline, size: 16, color: Theme.of(context).colorScheme.error),
-                      ),
-                    if (c.filter.isNotEmpty)
-                      IconButton(
-                        tooltip: 'Clear',
-                        icon: const Icon(Icons.close, size: 16),
-                        onPressed: () {
-                          _search.clear();
-                          c.setFilter('');
-                        },
-                      ),
-                    SearchOptionsButton(c: c),
-                  ],
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          BranchViewButton(c: c),
-          const SizedBox(width: 4),
-          IconButton(tooltip: 'Reflog — recover lost commits', onPressed: actions.reflog, icon: const Icon(Icons.restore_page_outlined)),
+            const SizedBox(width: 8),
+            BranchViewButton(c: c),
+            const SizedBox(width: 4),
+            IconButton(tooltip: 'Reflog — recover lost commits', onPressed: actions.reflog, icon: const Icon(Icons.restore_page_outlined)),
+          ],
           IconButton(
             tooltip: 'Refresh (F5)',
             onPressed: c.loading ? null : () => c.refresh(),
