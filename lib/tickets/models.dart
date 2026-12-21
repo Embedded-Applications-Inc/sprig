@@ -29,6 +29,18 @@ class TicketComment {
   const TicketComment({required this.author, required this.date, required this.body});
 }
 
+/// A sprint a ticket is (or was) in, for trackers that have sprints.
+class TicketSprint {
+  final String id;
+  final String name;
+
+  /// "active", "future" or "closed"; empty when the tracker doesn't say.
+  final String state;
+  const TicketSprint({required this.id, required this.name, this.state = ''});
+
+  bool get isActive => state == 'active';
+}
+
 class Ticket {
   /// The key people write in commit messages and branch names, e.g. "T-12".
   final String id;
@@ -68,6 +80,9 @@ class Ticket {
   /// hold (a table, an image), so saving [body] back would lose it.
   final bool bodyEditable;
 
+  /// Every sprint the ticket has been in, oldest first; empty for one that was never in a sprint.
+  final List<TicketSprint> sprints;
+
   const Ticket({
     required this.id,
     required this.title,
@@ -85,6 +100,7 @@ class Ticket {
     this.url,
     this.detailed = true,
     this.bodyEditable = true,
+    this.sprints = const [],
   });
 
   static const types = ['task', 'bug', 'feature'];
@@ -97,6 +113,10 @@ class Ticket {
   String get key => path ?? id;
 
   bool get isBug => type.toLowerCase() == 'bug';
+
+  /// The sprint the ticket is in now: the running one, else one that is planned, else the last it was in.
+  TicketSprint? get sprint =>
+      sprints.where((s) => s.isActive).firstOrNull ?? sprints.where((s) => s.state == 'future').firstOrNull ?? sprints.lastOrNull;
 
   /// The number in the id ("T-12" → 12), for sorting and for picking the next id.
   int get number => int.tryParse(RegExp(r'(\d+)$').firstMatch(id)?[1] ?? '') ?? 0;
@@ -130,6 +150,7 @@ class Ticket {
     url: url,
     detailed: detailed,
     bodyEditable: bodyEditable,
+    sprints: sprints,
   );
 
   /// This ticket as a tracker's list has it now, keeping the description and
@@ -151,6 +172,7 @@ class Ticket {
     url: url,
     detailed: was.detailed,
     bodyEditable: was.bodyEditable,
+    sprints: sprints,
   );
 
   /// The branch to work on this ticket in: `feature/T-12-fix-the-thing`, or

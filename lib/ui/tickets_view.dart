@@ -36,6 +36,60 @@ class _TicketsViewState extends State<TicketsView> {
   final _filter = TextEditingController();
   _Scope _scope = _Scope.open;
 
+  /// Which sprint's tickets to show: null for all, [_runningSprint], [_noSprint], or a sprint's id.
+  String? _sprint;
+  static const _runningSprint = '\u0000running';
+  static const _noSprint = '\u0000none';
+
+  /// The sprints the loaded tickets are or were in: the running one first, then planned ones, then finished ones, newest first.
+  List<TicketSprint> get _sprints {
+    final byId = <String, TicketSprint>{};
+    for (final t in c.tickets) {
+      for (final s in t.sprints) {
+        byId[s.id] = s;
+      }
+    }
+    int rank(TicketSprint s) => s.isActive ? 0 : (s.state == 'future' ? 1 : 2);
+    return byId.values.toList()
+      ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : (int.tryParse(b.id) ?? 0).compareTo(int.tryParse(a.id) ?? 0));
+  }
+
+  /// [_sprint], or null when it names a sprint the tickets no longer have (after a reload, or another tracker).
+  String? _sprintChoice(List<TicketSprint> sprints) => switch (_sprint) {
+    null => null,
+    _runningSprint => sprints.any((s) => s.isActive) ? _runningSprint : null,
+    _noSprint => sprints.isEmpty ? null : _noSprint,
+    final id => sprints.any((s) => s.id == id) ? id : null,
+  };
+
+  bool _inSprint(Ticket t, String? choice) => switch (choice) {
+    null => true,
+    _runningSprint => t.sprints.any((s) => s.isActive),
+    _noSprint => t.sprints.isEmpty,
+    final id => t.sprints.any((s) => s.id == id),
+  };
+
+  void _pickSprint(BuildContext context, List<TicketSprint> sprints, String? choice) {
+    final box = context.findRenderObject() as RenderBox;
+    MenuAction item(String label, String? value, {String? detail}) => MenuAction(
+      label,
+      icon: choice == value ? Icons.check : null,
+      iconColor: choice == value ? null : Colors.transparent,
+      detail: detail,
+      onTap: () => setState(() => _sprint = value),
+    );
+    final running = sprints.where((s) => s.isActive).toList();
+    showActionMenu(context, box.localToGlobal(Offset(0, box.size.height)), [
+      item('All sprints', null),
+      if (running.isNotEmpty) item('Running sprint', _runningSprint, detail: running.map((s) => s.name).join(', ')),
+      const MenuAction.divider(),
+      for (final s in sprints)
+        item(s.name, s.id, detail: s.state.isEmpty ? null : (s.isActive ? 'running' : (s.state == 'future' ? 'planned' : 'finished'))),
+      const MenuAction.divider(),
+      item('Not in a sprint', _noSprint),
+    ]);
+  }
+
   RepoController get c => widget.c;
 
   @override
@@ -45,13 +99,14 @@ class _TicketsViewState extends State<TicketsView> {
   }
 
   /// The tickets the list shows: in progress first, then open, then done, newest first in each.
-  List<Ticket> get _shown {
+  List<Ticket> _shownFor(String? sprint) {
     final q = _filter.text.trim().toLowerCase();
     final me = c.ticketUser.toLowerCase();
     bool has(String s) => s.toLowerCase().contains(q);
     final list = c.tickets.where((t) {
       if (_scope != _Scope.all && !t.isOpen) return false;
       if (_scope == _Scope.mine && t.assignee.toLowerCase() != me) return false;
+      if (!_inSprint(t, sprint)) return false;
       return q.isEmpty || has(t.id) || has(t.title) || has(t.assignee) || has(t.type) || t.labels.any(has) || has(t.body);
     }).toList();
     int rank(Ticket t) => switch (t.status) {
@@ -100,7 +155,9 @@ class _TicketsViewState extends State<TicketsView> {
       return _Empty(onNew: actions.newTicket, onTracker: actions.trackerSettings);
     }
 
-    final shown = _shown;
+    final sprints = _sprints;
+    final sprint = _sprintChoice(sprints);
+    final shown = _shownFor(sprint);
     final selected = c.selectedTicket ?? shown.firstOrNull;
     final changed = {for (final f in changes) f.path: f};
     // Wide enough for the longest id shown: "T-12" or "SPRIG-1234".
@@ -153,7 +210,21 @@ class _TicketsViewState extends State<TicketsView> {
             ),
           ),
         ),
-        _TrackerLine(c: c, onSettings: actions.trackerSettings),
+        _TrackerLine(
+          c: c,
+          onSettings: actions.trackerSettings,
+          // Only for a tracker whose tickets are in sprints.
+          sprintLabel: sprints.isEmpty
+              ? null
+              : switch (sprint) {
+                  null => 'All sprints',
+                  _runningSprint => 'Running sprint',
+                  _noSprint => 'Not in a sprint',
+                  final id => sprints.firstWhere((s) => s.id == id).name,
+                },
+          sprintFiltered: sprint != null,
+          onSprint: (context) => _pickSprint(context, sprints, sprint),
+        ),
         if (c.ticketsLoading) const LinearProgressIndicator(minHeight: 2),
         if (c.ticketsError != null)
           _Banner(
@@ -266,7 +337,12 @@ class _Empty extends StatelessWidget {
 class _TrackerLine extends StatelessWidget {
   final RepoController c;
   final VoidCallback onSettings;
-  const _TrackerLine({required this.c, required this.onSettings});
+
+  /// What the sprint filter shows; null hides it.
+  final String? sprintLabel;
+  final bool sprintFiltered;
+  final void Function(BuildContext context)? onSprint;
+  const _TrackerLine({required this.c, required this.onSettings, this.sprintLabel, this.sprintFiltered = false, this.onSprint});
 
   @override
   Widget build(BuildContext context) {
@@ -285,6 +361,36 @@ class _TrackerLine extends StatelessWidget {
               style: TextStyle(fontSize: 12, color: scheme.outline),
             ),
           ),
+          if (sprintLabel != null)
+            Builder(
+              builder: (context) => Tooltip(
+                message: 'Show the tickets of one sprint',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => onSprint?.call(context),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(7, 3, 2, 3),
+                    decoration: BoxDecoration(
+                      color: sprintFiltered ? scheme.primaryContainer.withValues(alpha: 0.7) : null,
+                      border: Border.all(color: sprintFiltered ? scheme.primary.withValues(alpha: 0.6) : scheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.directions_run, size: 13, color: sprintFiltered ? scheme.primary : scheme.outline),
+                        const SizedBox(width: 4),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 150),
+                          child: Text(sprintLabel!, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                        ),
+                        Icon(Icons.arrow_drop_down, size: 16, color: scheme.outline),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (!store.isLocal)
             IconButton(
               tooltip: 'Fetch the tickets again',
@@ -625,6 +731,21 @@ class _TicketDetailState extends State<_TicketDetail> {
                       message: absoluteTime(t.created),
                       child: Text('created ${relativeTime(t.created)}', style: dim),
                     ),
+                    if (t.sprint != null)
+                      Tooltip(
+                        message: t.sprints.length == 1 ? 'Sprint' : 'Sprints: ${t.sprints.map((s) => s.name).join(', ')}',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.directions_run, size: 14, color: scheme.outline),
+                            const SizedBox(width: 3),
+                            Text(
+                              '${t.sprint!.name}${t.sprint!.isActive ? '' : (t.sprint!.state == 'future' ? ' (planned)' : ' (finished)')}',
+                              style: dim,
+                            ),
+                          ],
+                        ),
+                      ),
                     for (final l in t.labels)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),

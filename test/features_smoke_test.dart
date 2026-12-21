@@ -47,7 +47,7 @@ void main() {
     await git(['checkout', '-q', 'main']);
   });
 
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() => _removeTemp(dir));
 
   testWidgets('compare, history, blame, reflog, search options, conflicts', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
@@ -120,4 +120,17 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 5));
   });
+}
+
+/// Deletes a test's temporary repository. On Windows a git process that is still
+/// winding down keeps the folder in use for a moment, so this tries for a while.
+Future<void> _removeTemp(Directory dir) async {
+  for (var i = 0; i < 15; i++) {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+      return;
+    } on FileSystemException {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+  }
 }

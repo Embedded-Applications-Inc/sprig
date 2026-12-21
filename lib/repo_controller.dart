@@ -57,6 +57,9 @@ class RepoController extends ChangeNotifier {
   /// The sign-ins for trackers such as Jira on this computer; null means there are none.
   TicketAccounts? accounts;
 
+  /// The other repositories Sprig knows (open tabs and recent ones), whose tracker settings can be copied.
+  List<String> Function()? otherRepos;
+
   /// Which tracker the repository uses, from `.tickets.json`; local files without one.
   TicketsConfig ticketsConfig = const TicketsConfig();
   TicketStore ticketStore;

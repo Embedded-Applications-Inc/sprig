@@ -170,7 +170,7 @@ void main() {
 
     tearDown(() async {
       c.dispose();
-      await dir.delete(recursive: true);
+      await _removeTemp(dir);
     });
 
     test('new tickets are numbered in order and show up as uncommitted files', () async {
@@ -317,6 +317,8 @@ void main() {
         expect(c.showTickets, isTrue);
         expect(find.text('Add tickets'), findsWidgets);
         expect(find.text('Fix the blame view'), findsWidgets);
+        // Local tickets have no sprints, so there is no sprint filter.
+        expect(find.text('All sprints'), findsNothing);
 
         // Clicking a chip in the log opens that ticket, with its description and the commits that mention it.
         c.setShowTickets(false);
@@ -357,4 +359,17 @@ void main() {
       });
     }, timeout: slow);
   });
+}
+
+/// Deletes a test's temporary repository. On Windows a git process that is still
+/// winding down keeps the folder in use for a moment, so this tries for a while.
+Future<void> _removeTemp(Directory dir) async {
+  for (var i = 0; i < 15; i++) {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+      return;
+    } on FileSystemException {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+  }
 }
