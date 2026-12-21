@@ -82,12 +82,12 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   bool _pushed = false;
 
   /// Build and deploy without a version, tag or push, numbered after the last release.
-  late bool _intermediate = widget.prefs.getBool(_modeKey) ?? false;
+  late bool _incremental = widget.prefs.getBool(_modeKey) ?? false;
 
   final _buildLog = <String>[];
   int? _buildCode;
 
-  /// The number of the intermediate build made in this dialog, once one succeeds.
+  /// The number of the incremental build made in this dialog, once one succeeds.
   int? _builtNumber;
 
   List<(ReleaseArtifact, File)>? _artifacts;
@@ -134,28 +134,29 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   final _pushLog = <String>[];
 
   String _pathKey(String target) => 'releaseTargetPath:${repo.path}:$target';
+  // Keeps its old "Intermediate" name so the choice saved before the rename carries over.
   String get _modeKey => 'releaseIntermediate:${repo.path}';
 
-  // ---------------------------------------------------------------- intermediate builds
+  // ---------------------------------------------------------------- incremental builds
 
-  /// The release intermediate builds count from, v0.3.0.
-  String get _base => runner.intermediateBase(_facts!);
+  /// The release incremental builds count from, v0.3.0.
+  String get _base => runner.incrementalBase(_facts!);
 
-  /// The number the next intermediate build takes: commits since [_base], as `git describe` counts
+  /// The number the next incremental build takes: commits since [_base], as `git describe` counts
   /// them, so it matches what a build script that stamps its version from git produces.
   int get _nextNumber => _facts!.buildNumber;
 
   /// v0.3.0.4: the release followed by the build number.
-  String _intermediateVersion(int n) => '$_base.$n';
+  String _incrementalVersion(int n) => '$_base.$n';
 
-  List<ReleaseStep> get _steps => _intermediate ? const [ReleaseStep.checks, ReleaseStep.build, ReleaseStep.deploy] : ReleaseStep.values;
+  List<ReleaseStep> get _steps => _incremental ? const [ReleaseStep.checks, ReleaseStep.build, ReleaseStep.deploy] : ReleaseStep.values;
   bool _reachable(ReleaseStep s) => _steps.indexOf(s) <= _steps.indexOf(_reached);
 
-  /// Switches between a release and an intermediate build, back at the checks.
-  void _setIntermediate(bool on) {
+  /// Switches between a release and an incremental build, back at the checks.
+  void _setIncremental(bool on) {
     widget.prefs.setBool(_modeKey, on);
     setState(() {
-      _intermediate = on;
+      _incremental = on;
       _step = _reached = ReleaseStep.checks;
       _done.removeWhere((s) => s != ReleaseStep.tag);
       _buildLog.clear();
@@ -266,15 +267,15 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     if (s == ReleaseStep.deploy && _artifacts == null) _findArtifacts();
   }
 
-  List<ReleaseCheck> _checks(ReleaseFacts f) => _intermediate ? runner.intermediateChecks(f) : runner.checks(f, tag: _tag.text.trim());
+  List<ReleaseCheck> _checks(ReleaseFacts f) => _incremental ? runner.incrementalChecks(f) : runner.checks(f, tag: _tag.text.trim());
 
   bool get _canGoOn => switch (_step) {
     ReleaseStep.checks => _facts != null && !_checks(_facts!).any((c) => c.level == CheckLevel.error),
     ReleaseStep.version => _tagProblem == null,
     ReleaseStep.notes => true,
     ReleaseStep.tag => _tagged,
-    // An intermediate build is deployed under its own number, so it has to be built here.
-    ReleaseStep.build => !runner.building && (!_intermediate || _builtNumber != null),
+    // An incremental build is deployed under its own number, so it has to be built here.
+    ReleaseStep.build => !runner.building && (!_incremental || _builtNumber != null),
     ReleaseStep.deploy => !_busy,
     ReleaseStep.push => true,
   };
@@ -314,11 +315,11 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
         children: [
           Icon(Icons.rocket_launch_outlined, color: scheme.primary),
           const SizedBox(width: 10),
-          Text('${_intermediate ? 'Incremental' : 'Release'} build of ${repo.name}'),
+          Text('${_incremental ? 'Incremental' : 'Release'} build of ${repo.name}'),
           const SizedBox(width: 10),
           if (facts != null)
             Text(
-              _intermediate ? '$_base  →  ${_intermediateVersion(_builtNumber ?? _nextNumber)}' : '${facts.lastTag ?? 'first release'}  →  ${_tag.text.trim()}',
+              _incremental ? '$_base  →  ${_incrementalVersion(_builtNumber ?? _nextNumber)}' : '${facts.lastTag ?? 'first release'}  →  ${_tag.text.trim()}',
               style: monoStyle.copyWith(fontSize: 13, color: scheme.outline),
             ),
           const Spacer(),
@@ -476,21 +477,21 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
               ButtonSegment(value: false, icon: Icon(Icons.rocket_launch_outlined, size: 18), label: Text('Release build')),
               ButtonSegment(value: true, icon: Icon(Icons.construction, size: 18), label: Text('Incremental build')),
             ],
-            selected: {_intermediate},
-            onSelectionChanged: _busy ? null : (v) => _setIntermediate(v.single),
+            selected: {_incremental},
+            onSelectionChanged: _busy ? null : (v) => _setIncremental(v.single),
           ),
         ),
         const SizedBox(height: 6),
         Text(
-          _intermediate
-              ? 'Builds and deploys what is in the working tree as ${_intermediateVersion(_nextNumber)}, without changing the version, tagging or pushing. '
+          _incremental
+              ? 'Builds and deploys what is in the working tree as ${_incrementalVersion(_nextNumber)}, without changing the version, tagging or pushing. '
                     'The last number counts the commits since $_base, as git describe does.'
               : 'Sets the version, tags it with release notes, then builds, deploys and pushes.',
           style: TextStyle(fontSize: 12.5, color: scheme.outline),
         ),
         const SizedBox(height: 14),
         _heading(
-          _intermediate ? 'Before you build' : 'Before you release',
+          _incremental ? 'Before you build' : 'Before you release',
           trailing: TextButton.icon(onPressed: _busy ? null : () => _run(_load), icon: const Icon(Icons.refresh, size: 18), label: const Text('Check again')),
         ),
         for (final c in checks)
@@ -787,15 +788,15 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
         if (cmd == null)
           Text('${config.source} has no build command for ${Platform.operatingSystem}, so there is nothing to build here.')
         else ...[
-          if (_intermediate)
+          if (_incremental)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(
                 running || _builtNumber == null
-                    ? 'Builds ${_intermediateVersion(_nextNumber)}, with SPRIG_BUILD_NUMBER=$_nextNumber set for the build command.'
+                    ? 'Builds ${_incrementalVersion(_nextNumber)}.'
                     : _nextNumber == _builtNumber
-                    ? 'Built ${_intermediateVersion(_builtNumber!)}. Running it again rebuilds ${_intermediateVersion(_nextNumber)}; a commit moves it to the next number.'
-                    : 'Built ${_intermediateVersion(_builtNumber!)}. Running it again makes ${_intermediateVersion(_nextNumber)}.',
+                    ? 'Built ${_incrementalVersion(_builtNumber!)}. Running it again rebuilds ${_incrementalVersion(_nextNumber)}; a commit moves it to the next number.'
+                    : 'Built ${_incrementalVersion(_builtNumber!)}. Running it again makes ${_incrementalVersion(_nextNumber)}.',
               ),
             ),
           Text(cmd, style: monoStyle.copyWith(fontSize: 13, color: scheme.outline)),
@@ -813,9 +814,9 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     );
   }
 
-  /// Runs the build command; an intermediate build is numbered from the commits as they are now.
+  /// Runs the build command; an incremental build is numbered from the commits as they are now.
   Future<void> _runBuild() async {
-    if (_intermediate) {
+    if (_incremental) {
       // A commit made while the dialog was open moves the number.
       try {
         final f = await runner.gather();
@@ -823,7 +824,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
         setState(() => _facts = f);
       } catch (_) {}
     }
-    final number = _intermediate ? _nextNumber : null;
+    final number = _incremental ? _nextNumber : null;
     setState(() {
       _buildLog.clear();
       _buildCode = null;
@@ -831,12 +832,9 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     });
     int code;
     try {
-      code = await runner.build(
-        (l) {
-          if (mounted) setState(() => _buildLog.add(l));
-        },
-        environment: {if (number != null) 'SPRIG_BUILD_NUMBER': '$number'},
-      );
+      code = await runner.build((l) {
+        if (mounted) setState(() => _buildLog.add(l));
+      });
     } catch (e) {
       _buildLog.add('$e');
       code = -1;
@@ -855,7 +853,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   Future<void> _findArtifacts() => _run(() async {
     try {
       final found = await runner.findArtifacts();
-      final base = await runner.deployName(version: _builtNumber == null ? null : _intermediateVersion(_builtNumber!));
+      final base = await runner.deployName(version: _builtNumber == null ? null : _incrementalVersion(_builtNumber!));
       if (mounted) {
         setState(() {
           _artifacts = found;
@@ -868,11 +866,11 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     }
   });
 
-  /// Notes for the intermediate build, from the working tree as it is now.
-  Future<String> _intermediateNotes() async {
+  /// Notes for the incremental build, from the working tree as it is now.
+  Future<String> _incrementalNotes() async {
     final f = await runner.gather();
     final number = '${Version.parse(_base)?.number ?? _base}.$_builtNumber';
-    return intermediateNotes('${_projectName()} $number', f, base: _base, date: _today());
+    return incrementalNotes('${_projectName()} $number', f, base: _base, date: _today());
   }
 
   Future<void> _deploy() => _run(() async {
@@ -880,7 +878,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     final bundle = ReleaseBundle(
       files: {for (final (a, f) in _artifacts!) f: ReleaseRunner.artifactName(_deployBase!, a, f)},
       notesFileName: '${_deployBase}_notes.md',
-      notes: _intermediate ? await _intermediateNotes() : _notes.text,
+      notes: _incremental ? await _incrementalNotes() : _notes.text,
     );
     var failed = false;
     for (final t in config.targets) {

@@ -298,38 +298,36 @@ void main() {
       expect(r.building, isFalse);
     });
 
-    test('keeps colour codes in the build output, drops other escapes, and passes the environment', () async {
+    test('keeps colour codes in the build output, drops other escapes, and asks tools for colour', () async {
       final d = await released(
         config: {
-          'build': Platform.isWindows
-              ? 'type out.txt & echo number %SPRIG_BUILD_NUMBER% %FORCE_COLOR%'
-              : r'cat out.txt; echo number $SPRIG_BUILD_NUMBER $FORCE_COLOR',
+          'build': Platform.isWindows ? 'type out.txt & echo colour %FORCE_COLOR% %CLICOLOR_FORCE%' : r'cat out.txt; echo colour $FORCE_COLOR $CLICOLOR_FORCE',
         },
       );
       File(p.join(d.path, 'out.txt')).writeAsStringSync('\x1B[2K\x1B[1G\x1B[32mgreen\x1B[0m\n\x1B]0;title\x07\x1B[?25l\n');
       final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
       final lines = <String>[];
-      expect(await r.build(lines.add, environment: {'SPRIG_BUILD_NUMBER': '7'}), 0);
-      expect(lines.map((l) => l.trim()), ['\x1B[32mgreen\x1B[0m', 'number 7 1'], reason: 'a line of only escapes is left out');
+      expect(await r.build(lines.add), 0);
+      expect(lines.map((l) => l.trim()), ['\x1B[32mgreen\x1B[0m', 'colour 1 1'], reason: 'a line of only escapes is left out');
     });
 
-    test('an intermediate build counts from the last release and lists what it holds', () async {
+    test('an incremental build counts from the last release and lists what it holds', () async {
       final d = await released(config: {});
       final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
       File(p.join(d.path, 'a.txt')).writeAsStringSync('changed');
       final f = await r.gather();
-      expect(r.intermediateBase(f), 'v0.1.0');
+      expect(r.incrementalBase(f), 'v0.1.0');
       expect(f.buildNumber, 2);
-      expect(r.intermediateChecks(f).map((c) => c.text), [
+      expect(r.incrementalChecks(f).map((c) => c.text), [
         'Builds ${f.shortHash} on main, 2 commits after v0.1.0.',
         '1 uncommitted change will be in the build: a.txt.',
         'No build command for ${Platform.operatingSystem}, so there is nothing to build.',
       ]);
-      expect(r.intermediateChecks(f).last.level, CheckLevel.error);
+      expect(r.incrementalChecks(f).last.level, CheckLevel.error);
 
       expect(await r.deployName(now: DateTime(2026, 12, 7), version: 'v0.1.0.3'), '${p.basename(d.path)}-v0.1.0.3-2-main-${f.shortHash}-20261207');
 
-      final notes = intermediateNotes('Demo 0.1.0.3', f, base: 'v0.1.0', date: '7 December 2026');
+      final notes = incrementalNotes('Demo 0.1.0.3', f, base: 'v0.1.0', date: '7 December 2026');
       expect(notes, startsWith('# Demo 0.1.0.3 (incremental build)\n\nBuilt 7 December 2026 from ${f.shortHash} on main with 1 uncommitted change.'));
       expect(notes, contains('## Commits since v0.1.0\n\n- '));
       expect(notes, contains('fix: crash on empty repo'));
@@ -353,7 +351,7 @@ void main() {
 
       await git(d.path, ['tag', 'v0.2.0']);
       final tagged = await r.gather();
-      expect(r.intermediateBase(tagged), 'v0.2.0');
+      expect(r.incrementalBase(tagged), 'v0.2.0');
       expect(tagged.buildNumber, 0);
     });
 
@@ -591,13 +589,11 @@ void main() {
       });
     });
 
-    testWidgets('an intermediate build is built, numbered and deployed without a tag', (tester) async {
+    testWidgets('an incremental build is built, numbered and deployed without a tag', (tester) async {
       await tester.runAsync(() async {
         final repo = await released(
           config: {
-            'build': Platform.isWindows
-                ? r'(if not exist dist mkdir dist) & > dist\app.zip echo built %SPRIG_BUILD_NUMBER%'
-                : r'mkdir -p dist && echo built $SPRIG_BUILD_NUMBER > dist/app.zip',
+            'build': Platform.isWindows ? r'(if not exist dist mkdir dist) & > dist\app.zip echo built' : r'mkdir -p dist && echo built > dist/app.zip',
             'artifacts': [
               {'source': 'dist/*.zip', 'suffix': 'win'},
             ],
@@ -649,7 +645,7 @@ void main() {
         final out = Directory(p.join(repo.path, 'out')).listSync().map((e) => p.basename(e.path)).toList()..sort();
         expect(out, hasLength(2));
         expect(out.first, matches(RegExp(r'-v0\.1\.0\.3-3-main-[0-9a-f]{7}-\d{8}-win\.zip$')));
-        expect(File(p.join(repo.path, 'out', out.first)).readAsStringSync().trim(), 'built 3');
+        expect(File(p.join(repo.path, 'out', out.first)).readAsStringSync().trim(), 'built');
         expect(File(p.join(repo.path, 'out', out.last)).readAsStringSync(), contains('0.1.0.3 (incremental build)'));
         expect(await git(repo.path, ['tag', '-l']), 'v0.1.0', reason: 'nothing tagged');
 

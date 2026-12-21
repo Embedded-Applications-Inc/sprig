@@ -36,8 +36,8 @@ class ReleaseFacts {
   /// The version in the configured version file, or null when there is none or it doesn't match.
   final String? fileVersion;
 
-  /// Commits from the release an intermediate build counts from to HEAD, merges included, as
-  /// `git describe` counts them: 0 when HEAD is tagged. The fourth number of an intermediate build.
+  /// Commits from the release an incremental build counts from to HEAD, merges included, as
+  /// `git describe` counts them: 0 when HEAD is tagged. The fourth number of an incremental build.
   final int buildNumber;
 
   const ReleaseFacts({
@@ -217,8 +217,8 @@ class ReleaseRunner {
     return out;
   }
 
-  /// Checks for an intermediate build, which is built and deployed without a tag or a push.
-  List<ReleaseCheck> intermediateChecks(ReleaseFacts f) {
+  /// Checks for an incremental build, which is built and deployed without a tag or a push.
+  List<ReleaseCheck> incrementalChecks(ReleaseFacts f) {
     if (f.headHash.isEmpty) return const [ReleaseCheck(CheckLevel.error, 'The repository has no commits yet.')];
     final at = '${f.shortHash}${f.branch == null ? '' : ' on ${f.branch}'}';
     final since = f.headTag != null
@@ -244,8 +244,8 @@ class ReleaseRunner {
         : ReleaseCheck(CheckLevel.error, 'No build command for $os, so there is nothing to build.');
   }
 
-  /// The release an intermediate build of [f] counts from: the tag on HEAD, else the last one.
-  String intermediateBase(ReleaseFacts f) => f.headTag ?? f.lastTag ?? '${config.tagPrefix}0.0.0';
+  /// The release an incremental build of [f] counts from: the tag on HEAD, else the last one.
+  String incrementalBase(ReleaseFacts f) => f.headTag ?? f.lastTag ?? '${config.tagPrefix}0.0.0';
 
   // ---------------------------------------------------------------- version file
 
@@ -284,15 +284,14 @@ class ReleaseRunner {
   /// Runs the build command in the repo root and streams its output. Returns the exit code.
   ///
   /// Lines keep their ANSI colour codes; other escape sequences are removed.
-  /// [environment] is added to the command's environment.
-  Future<int> build(void Function(String line) onLine, {Map<String, String> environment = const {}}) async {
+  Future<int> build(void Function(String line) onLine) async {
     final cmd = config.buildFor();
     if (cmd == null) throw StateError('No build command for ${Platform.operatingSystem}');
     // A build command names a script in the repo root, so make sure the shell looks there
     // (Windows skips the current folder when NoDefaultCurrentDirectoryInExePath is set).
     final env = Map.of(Platform.environment)..removeWhere((k, _) => k.toLowerCase() == 'nodefaultcurrentdirectoryinexepath');
     // Tools leave out colour when their output isn't a terminal unless asked for it.
-    env.addAll({'FORCE_COLOR': '1', 'CLICOLOR_FORCE': '1', ...environment});
+    env.addAll({'FORCE_COLOR': '1', 'CLICOLOR_FORCE': '1'});
     File? script;
     final Process proc;
     if (Platform.isWindows) {
@@ -354,11 +353,11 @@ class ReleaseRunner {
 
   /// The base of the deployed file names, sprig-v0.3.0-0-main-ab12cd3-20261217.
   ///
-  /// [version] takes the place of the tag, for an intermediate build such as v0.3.0.4.
+  /// [version] takes the place of the tag, for an incremental build such as v0.3.0.4.
   Future<String> deployName({DateTime? now, String? version}) async {
     final n = config.deployName;
     final tag = await tagAt('HEAD') ?? await _describe('HEAD');
-    final count = tag == null ? null : (await repo.run(['rev-list', '--count', '$tag..HEAD'], allowFail: true)).trim();
+    final count = tag == null ? null : await _countTo(tag);
     final branch = (await repo.state()).currentBranch;
     final sha = (await repo.run(['rev-parse', '--short', 'HEAD'])).trim();
     final d = now ?? DateTime.now();
@@ -366,7 +365,7 @@ class ReleaseRunner {
     final parts = [
       repo.name,
       if (n.includeTag || version != null) version ?? tag ?? 'untagged',
-      if (n.includeCommitCount && count != null && count.isNotEmpty) count,
+      if (n.includeCommitCount && count != null) '$count',
       if (n.includeBranch) branch ?? 'detached',
       if (n.includeShortSha) sha,
       if (n.includeDate) '${d.year}${two(d.month)}${two(d.day)}',
@@ -391,8 +390,8 @@ class ReleaseRunner {
       repo.stream(['push', '--progress', remote, if (branch != null) 'refs/heads/$branch', 'refs/tags/$tag'], onLine);
 }
 
-/// The notes deployed with an intermediate build: what it was built from, and what it has since [base].
-String intermediateNotes(String title, ReleaseFacts f, {required String base, required String date}) {
+/// The notes deployed with an incremental build: what it was built from, and what it has since [base].
+String incrementalNotes(String title, ReleaseFacts f, {required String base, required String date}) {
   String s(int n) => n == 1 ? '' : 's';
   // When HEAD is tagged, f.commits lead up to that tag rather than coming after it.
   final commits = f.headTag != null ? const <ReleaseCommit>[] : f.commits;
