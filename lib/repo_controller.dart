@@ -8,8 +8,12 @@ import 'git/models.dart';
 import 'git/repository.dart';
 import 'graph/lanes.dart';
 import 'release/config.dart';
+import 'secrets.dart';
+import 'tickets/config.dart';
+import 'tickets/jira.dart';
 import 'tickets/local_store.dart';
 import 'tickets/models.dart';
+import 'tickets/store.dart';
 
 /// Pseudo hash used for the "uncommitted changes" row at the top of the log.
 const workTreeId = '__worktree__';
@@ -29,7 +33,7 @@ enum SearchField {
 
 class RepoController extends ChangeNotifier {
   final GitRepository repo;
-  RepoController(this.repo);
+  RepoController(this.repo) : ticketStore = LocalTicketStore(repo.path);
 
   void Function(String message, {bool isError})? onMessage;
 
@@ -50,20 +54,34 @@ class RepoController extends ChangeNotifier {
   int? unreleased;
 
   // Tickets
-  late final LocalTicketStore ticketStore = LocalTicketStore(repo.path);
+  /// The sign-ins for trackers such as Jira on this computer; null means there are none.
+  TicketAccounts? accounts;
+
+  /// Which tracker the repository uses, from `.tickets.json`; local files without one.
+  TicketsConfig ticketsConfig = const TicketsConfig();
+  TicketStore ticketStore;
   List<Ticket> tickets = [];
 
   /// Tickets by id. Where two share an id (see [duplicateTicketIds]) this has the first.
   Map<String, Ticket> ticketsById = {};
 
-  /// Ids that more than one ticket has, which a merge of two branches can leave behind.
+  /// Ids that more than one local ticket has, which a merge of two branches can leave behind.
   Set<String> duplicateTicketIds = {};
 
   /// True while the main area shows the tickets instead of the log.
   bool showTickets = false;
 
-  /// The selected ticket's file, which unlike its id is unique.
-  String? selectedTicketPath;
+  /// The selected ticket's [Ticket.key].
+  String? selectedTicketKey;
+
+  /// True while a tracker's tickets are being fetched.
+  bool ticketsLoading = false;
+
+  /// Why the tracker's tickets couldn't be fetched, and whether signing in is what it takes.
+  String? ticketsError;
+  bool ticketsNeedSignIn = false;
+  DateTime? _ticketsLoadedAt;
+  int _ticketsToken = 0;
 
   /// `git config user.name`: the default assignee and the author of comments.
   String userName = '';
@@ -596,39 +614,168 @@ class RepoController extends ChangeNotifier {
 
   // ---------------------------------------------------------------- tickets
 
-  Ticket? get selectedTicket => tickets.where((t) => t.path == selectedTicketPath).firstOrNull;
+  Ticket? get selectedTicket => tickets.where((t) => t.key == selectedTicketKey).firstOrNull;
 
   int get openTicketCount => tickets.where((t) => t.isOpen).length;
 
-  /// Uncommitted changes to ticket files.
-  List<FileChange> get ticketChanges => workingChanges.where((f) => LocalTicketStore.holds(f.path)).toList();
+  /// The name tickets assigned to the user carry: from git for local tickets, from the tracker otherwise.
+  String get ticketUser => ticketStore.isLocal ? userName : ticketStore.userName;
 
+  /// Uncommitted changes to local ticket files.
+  List<FileChange> get ticketChanges => ticketStore.isLocal ? workingChanges.where((f) => LocalTicketStore.holds(f.path)).toList() : const [];
+
+  /// Picks the store `.tickets.json` asks for, starting over when the file changed.
+  void _configureTicketStore() {
+    final cfg = TicketsConfig.read(repo.path);
+    if (cfg.signature == ticketsConfig.signature) return;
+    ticketsConfig = cfg;
+    _ticketsToken++;
+    tickets = [];
+    ticketsById = {};
+    duplicateTicketIds = {};
+    selectedTicketKey = null;
+    ticketsLoading = false;
+    ticketsError = null;
+    ticketsNeedSignIn = false;
+    _ticketsLoadedAt = null;
+    if (cfg.isJira && cfg.site.isNotEmpty && cfg.project.isNotEmpty) {
+      ticketStore = JiraTicketStore(
+        JiraClient(cfg.site, () async {
+          final a = await accounts?.jira(cfg.site);
+          return a == null ? null : JiraCredentials(a.email, a.token);
+        }),
+        cfg.project,
+        jql: cfg.jql,
+      );
+      return;
+    }
+    ticketStore = LocalTicketStore(repo.path);
+    if (cfg.isJira) {
+      ticketsError = '${TicketsConfig.fileName} names Jira but not the site and project.';
+      ticketsNeedSignIn = true;
+    } else if (cfg.provider != TicketsConfig.local) {
+      ticketsError = 'This version of Sprig doesn\'t know the "${cfg.provider}" tracker in ${TicketsConfig.fileName}. Showing local tickets.';
+    }
+  }
+
+  void _setTickets(List<Ticket> list) {
+    tickets = list;
+    ticketsById = {};
+    for (final t in tickets) {
+      ticketsById.putIfAbsent(t.id, () => t);
+    }
+    duplicateTicketIds = ticketStore.isLocal ? LocalTicketStore.duplicateIds(tickets) : {};
+  }
+
+  /// Part of [refresh]: local tickets are read every time, a tracker's only
+  /// now and then and without holding up the log.
   Future<void> _loadTickets() async {
     if (!_userNameLoaded) {
       _userNameLoaded = true;
       userName = (await repo.run(['config', 'user.name'], allowFail: true)).trim();
     }
+    _configureTicketStore();
+    final store = ticketStore;
+    if (store is LocalTicketStore) {
+      store.userName = userName;
+      try {
+        _setTickets(await store.load());
+      } on FileSystemException catch (e) {
+        onMessage?.call('Could not read the tickets: ${e.message}', isError: true);
+      }
+    } else if (_ticketsLoadedAt == null || DateTime.now().difference(_ticketsLoadedAt!) > const Duration(minutes: 5)) {
+      unawaited(reloadTickets());
+    }
+  }
+
+  /// Fetches the tracker's tickets again (for local tickets, a [refresh] does that).
+  Future<void> reloadTickets() async {
+    final store = ticketStore;
+    if (store.isLocal) return refresh();
+    final token = ++_ticketsToken;
+    ticketsLoading = true;
+    _notify();
     try {
-      tickets = await ticketStore.load();
+      final list = await store.load();
+      if (token != _ticketsToken) return;
+      // Keep the descriptions and comments already fetched; the selected one is fetched again below.
+      final had = {
+        for (final t in tickets)
+          if (t.detailed) t.id: t,
+      };
+      _setTickets([for (final t in list) had[t.id] == null ? t : t.withDetailsFrom(had[t.id]!)]);
+      ticketsError = null;
+      ticketsNeedSignIn = false;
+      final selected = selectedTicket;
+      if (selected != null && showTickets) unawaited(_fetchDetails(selected));
+    } on TicketStoreException catch (e) {
+      if (token != _ticketsToken) return;
+      ticketsError = e.message;
+      ticketsNeedSignIn = e.needsSignIn;
+    } finally {
+      if (token == _ticketsToken) {
+        // Also after a failure, so a tracker that is down isn't asked again on every refresh.
+        _ticketsLoadedAt = DateTime.now();
+        ticketsLoading = false;
+        _notify();
+      }
+    }
+  }
+
+  /// Saves [config] as the repository's `.tickets.json` and switches to it.
+  Future<void> setTicketsConfig(TicketsConfig config) async {
+    try {
+      await config.write(repo.path);
     } on FileSystemException catch (e) {
-      onMessage?.call('Could not read the tickets: ${e.message}', isError: true);
-      return;
+      onMessage?.call('Could not write ${TicketsConfig.fileName}: ${e.osError?.message ?? e.message}', isError: true);
     }
-    ticketsById = {};
-    for (final t in tickets) {
-      ticketsById.putIfAbsent(t.id, () => t);
+    await refresh();
+    // The same tracker with a new sign-in: ask it again.
+    if (!ticketStore.isLocal && !ticketsLoading) await reloadTickets();
+  }
+
+  /// Puts [t] in the list in place of the ticket with its key, or first if it is new.
+  void _putTicket(Ticket t) {
+    final list = [...tickets];
+    final i = list.indexWhere((x) => x.key == t.key);
+    if (i < 0) {
+      list.insert(0, t);
+    } else {
+      list[i] = t;
     }
-    duplicateTicketIds = LocalTicketStore.duplicateIds(tickets);
+    _setTickets(list);
+  }
+
+  /// Fetches a tracker ticket's description and comments.
+  Future<void> _fetchDetails(Ticket t) async {
+    final store = ticketStore;
+    if (store.isLocal) return;
+    try {
+      final full = await store.fetch(t);
+      if (store != ticketStore || _disposed) return;
+      _putTicket(full);
+      _notify();
+    } on TicketStoreException catch (e) {
+      onMessage?.call(e.message, isError: true);
+    }
   }
 
   void setShowTickets(bool v) {
     showTickets = v;
     _notify();
+    if (!v || ticketStore.isLocal) return;
+    final selected = selectedTicket;
+    if (!ticketsLoading && (_ticketsLoadedAt == null || DateTime.now().difference(_ticketsLoadedAt!) > const Duration(minutes: 1))) {
+      unawaited(reloadTickets());
+    } else if (selected != null) {
+      unawaited(_fetchDetails(selected));
+    }
   }
 
   void selectTicket(Ticket? t) {
-    selectedTicketPath = t?.path;
+    selectedTicketKey = t?.key;
     _notify();
+    if (t != null) unawaited(_fetchDetails(t));
   }
 
   /// Shows ticket [id] in the tickets view.
@@ -636,8 +783,7 @@ class RepoController extends ChangeNotifier {
     final t = ticketsById[id];
     if (t == null) return;
     showTickets = true;
-    selectedTicketPath = t.path;
-    _notify();
+    selectTicket(t);
   }
 
   /// The known tickets whose ids appear in [text] (a commit message or branch name), in order.
@@ -651,37 +797,74 @@ class RepoController extends ChangeNotifier {
     return out;
   }
 
-  /// Runs a change to the ticket files, reports an error, then reloads them
-  /// and the working tree status. Returns null if it failed.
-  Future<T?> _ticketOp<T>(Future<T> Function() fn) async {
-    T? result;
+  /// Runs [fn] against the ticket store and reports an error; null if it failed.
+  Future<T?> _ticketCall<T>(Future<T> Function() fn) async {
     try {
-      result = await fn();
+      return await fn();
     } on FileSystemException catch (e) {
       onMessage?.call('Could not write the ticket: ${e.osError?.message ?? e.message}', isError: true);
+    } on TicketStoreException catch (e) {
+      onMessage?.call(e.message, isError: true);
+      if (e.needsSignIn) {
+        ticketsError = e.message;
+        ticketsNeedSignIn = true;
+        _notify();
+      }
     }
-    await _loadTickets();
-    _notify();
-    // The ticket files are working tree changes like any other.
-    await refresh();
+    return null;
+  }
+
+  /// Runs a change to a ticket. Local ticket files are then read again along
+  /// with the working tree status; a tracker's reply (the ticket as it now is)
+  /// replaces the one in the list. Returns null if it failed.
+  Future<T?> _ticketOp<T>(Future<T> Function() fn) async {
+    final store = ticketStore;
+    final result = await _ticketCall(fn);
+    if (store != ticketStore) return result;
+    if (store.isLocal) {
+      await _loadTickets();
+      _notify();
+      // The ticket files are working tree changes like any other.
+      await refresh();
+    } else {
+      if (result is Ticket) _putTicket(result);
+      _notify();
+    }
     return result;
   }
 
   /// The highest ticket number any branch or stash in this clone has used,
-  /// deleted tickets included, so that a new ticket doesn't reuse one.
+  /// deleted tickets included, so that a new local ticket doesn't reuse one.
   Future<int> _highestTicketNumber() async {
     final out = await repo.run(['log', '--all', '--diff-filter=A', '--name-only', '--format=', '--', LocalTicketStore.folder], allowFail: true);
     return LocalTicketStore.highestNumber(const LineSplitter().convert(out));
   }
 
+  /// The types a new ticket can have, or null if the tracker couldn't say.
+  Future<List<String>?> ticketTypes() => _ticketCall(ticketStore.types);
+
   Future<Ticket?> createTicket(Ticket draft) async {
-    final above = await _highestTicketNumber();
+    final above = ticketStore.isLocal ? await _highestTicketNumber() : 0;
     final t = await _ticketOp(() => ticketStore.create(draft, above: above));
-    if (t != null) selectTicket(t);
+    if (t != null) {
+      selectedTicketKey = t.key;
+      _notify();
+    }
     return t;
   }
 
-  Future<bool> saveTicket(Ticket t) async => await _ticketOp(() => ticketStore.save(t)) != null;
+  /// Saves an edited ticket; [previous] is the ticket before the edit.
+  Future<bool> saveTicket(Ticket t, {Ticket? previous}) async => await _ticketOp(() => ticketStore.save(t, previous: previous)) != null;
+
+  Future<bool> addTicketComment(Ticket t, String text) async => await _ticketOp(() => ticketStore.addComment(t, text, author: ticketUser)) != null;
+
+  /// The statuses [t] can move to; empty if the tracker couldn't say.
+  Future<List<TicketTransition>> ticketTransitions(Ticket t) async => await _ticketCall(() => ticketStore.transitions(t)) ?? const [];
+
+  Future<bool> transitionTicket(Ticket t, TicketTransition to) async => await _ticketOp(() => ticketStore.transition(t, to)) != null;
+
+  /// A ticket with its description and comments, fetched if the list has it without. Null if that failed.
+  Future<Ticket?> ticketWithDetails(Ticket t) async => t.detailed ? t : await _ticketOp(() => ticketStore.fetch(t));
 
   Future<void> deleteTicket(Ticket t) async {
     await _ticketOp(() async {
@@ -690,11 +873,16 @@ class RepoController extends ChangeNotifier {
     });
   }
 
-  /// Gives [t] the next free id, to settle two tickets that share one.
+  /// Gives local ticket [t] the next free id, to settle two tickets that share one.
   Future<Ticket?> renumberTicket(Ticket t) async {
+    final store = ticketStore;
+    if (store is! LocalTicketStore) return null;
     final above = await _highestTicketNumber();
-    final moved = await _ticketOp(() => ticketStore.renumber(t, above: above));
-    if (moved != null) selectTicket(moved);
+    final moved = await _ticketOp(() => store.renumber(t, above: above));
+    if (moved != null) {
+      selectedTicketKey = moved.key;
+      _notify();
+    }
     return moved;
   }
 

@@ -24,7 +24,7 @@ A modern desktop git client built with Flutter, modelled on the TortoiseGit **Lo
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone. The **+** button and a right-click anywhere on the tab line also list recently viewed repositories (most recent first; switching tabs counts as viewing), so a closed tab is one click away.
 - **Collections**: a named set of repositories that opens as a group of tabs. Drag a tab onto a collection's chip, right-click a tab and choose **Add to collection…**, or use **New collection from open tabs…** in the **+** menu. Open a collection from the **+** menu, the tab line's right-click menu or the start page. On the tab bar a group is a colored chip followed by its tabs, which a line in the same color underlines. Click the chip to hide or show the tabs. Right-click it to rename the collection, change its color, reopen repos you closed, close or ungroup the tabs, or delete the collection. Closing one tab keeps it in the collection, and groups (hidden or not) are restored on restart.
 - **Build** (toolbar button, shown for repositories with a `.release.json`): a release build (checks, version, release notes, annotated tag, build, deploy and push, one step at a time) or an incremental build (build and deploy only). The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
-- **Tickets** (toolbar button; the badge counts the open ones): the main area switches from the log to the repository's tickets, with a list on the left and the selected ticket on the right. Tickets are Markdown files in `.tickets/` that you commit with the code. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
+- **Tickets** (toolbar button; the badge counts the open ones): the main area switches from the log to the repository's tickets, with a list on the left and the selected ticket on the right. Tickets are Markdown files in `.tickets/` that you commit with the code, or the issues of a Jira project. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - Light, dark and system themes.
@@ -161,7 +161,26 @@ Happens only with "whole file" on.
 - **Numbering** is `T-1`, `T-2`, … A new ticket gets a number above every ticket on any branch this clone has, deleted ones included. Two people can still each create the same number on branches that haven't met; after the merge Sprig shows a warning with **Renumber the newer**. Commits that mention the old id keep pointing at the ticket that kept it.
 - A ticket created on a branch is only on that branch until it is merged, like any other file.
 
-Other trackers (Jira, GitHub and GitLab issues) are planned behind the same interface (`TicketStore` in `lib/tickets/local_store.dart`).
+### Jira
+
+A repository can use a Jira Cloud project instead of local files. The gear on the line above the ticket list (or **Use Jira instead…** when there are no tickets yet) opens **Ticket tracker**: pick Jira, enter the site (`https://yourcompany.atlassian.net`) and the project key, then your Atlassian email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). **Test connection** checks the sign-in and the project before anything is saved.
+
+- The site, project and an optional JQL filter go in `.tickets.json` in the repository's root, which you commit so everyone on the repository uses the same tracker:
+
+  ```json
+  { "provider": "jira", "site": "https://yourcompany.atlassian.net", "project": "SPRIG" }
+  ```
+
+- Your sign-in stays on your computer: the email in Sprig's settings, the token in Windows Credential Manager (listed there as "Sprig: jira:<site>"), or on Linux in the system keyring through `secret-tool` (package `libsecret-tools`). Where there is no keyring the token is kept unencrypted in Sprig's settings file, and the dialog says so. The token is only ever sent over https.
+- The list shows the project's 300 most recently updated issues, or what the JQL filter selects, and is fetched again every few minutes, when you open the view, and with the reload button. Nothing is written to the repository.
+- Everything above works the same: chips for `SPRIG-12` in commit messages, **Start work** (`feature/SPRIG-12-<summary>`, `bugfix/…` for a Bug), the branches and commits of a ticket, comments. **Open in Jira** in a ticket's menu shows it in the browser.
+- The status button lists the statuses Jira's workflow allows from where the issue is. Colors follow Jira's three status categories (to do, in progress, done).
+- A new issue gets one of the project's issue types and can be assigned to you. Sprig doesn't set other fields, so a project that requires more on creation will refuse it with Jira's message; create such issues in Jira. Sprig doesn't delete Jira issues.
+- Descriptions and comments are converted between Jira's rich text and Markdown. A description with something Markdown here can't hold (a table, an image, a panel, a mention) is shown with a placeholder and can't be edited in Sprig, so that saving never drops it. An edit sends only the fields you changed.
+- Only Jira Cloud is supported (email and API token); Jira Data Center is not.
+- Switching a repository to Jira leaves its local tickets in `.tickets/`, where they are no longer shown. Choosing **Local files** again removes `.tickets.json` and shows them.
+
+GitHub and GitLab issues are planned behind the same interface (`TicketStore` in `lib/tickets/store.dart`).
 
 ## Design
 
@@ -171,7 +190,8 @@ Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses 
 | --- | --- |
 | `lib/git/` | Models and the git CLI wrapper and parsers |
 | `lib/graph/lanes.dart` | Lane assignment for the commit graph |
-| `lib/tickets/` | Ticket model and the store that keeps tickets as files in `.tickets/` |
+| `lib/tickets/` | Ticket model, the stores (files in `.tickets/`, Jira) and the Jira rich-text converter |
+| `lib/secrets.dart` | Where API tokens are kept: Windows Credential Manager, the Linux keyring, or the settings file |
 | `lib/repo_controller.dart` | Per-repo state: log, refs, selection, diff loading |
 | `lib/ui/` | Widgets: commit list, graph painter, sidebar, details, diff, dialogs, menus |
 

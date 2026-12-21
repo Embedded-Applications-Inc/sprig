@@ -47,7 +47,7 @@ class _TicketsViewState extends State<TicketsView> {
   /// The tickets the list shows: in progress first, then open, then done, newest first in each.
   List<Ticket> get _shown {
     final q = _filter.text.trim().toLowerCase();
-    final me = c.userName.toLowerCase();
+    final me = c.ticketUser.toLowerCase();
     bool has(String s) => s.toLowerCase().contains(q);
     final list = c.tickets.where((t) {
       if (_scope != _Scope.all && !t.isOpen) return false;
@@ -66,11 +66,17 @@ class _TicketsViewState extends State<TicketsView> {
   List<MenuAction> _menu(RepoActions a, Ticket t) => [
     if (t.isOpen) MenuAction(c.branchesFor(t).isEmpty ? 'Start work…' : 'Switch to its branch', icon: Icons.play_arrow, onTap: () => a.startWork(t)),
     MenuAction('Edit…', icon: Icons.edit_outlined, onTap: () => a.editTicket(t)),
+    // A tracker's statuses have to be asked for; the status button on the ticket lists them.
+    if (c.ticketStore.isLocal) ...[
+      const MenuAction.divider(),
+      for (final s in TicketStatus.values)
+        if (s != t.status) MenuAction('Mark as ${s.label.toLowerCase()}', icon: ticketStatusStyle(s).icon, onTap: () => a.setTicketStatus(t, s)),
+    ],
     const MenuAction.divider(),
-    for (final s in TicketStatus.values)
-      if (s != t.status) MenuAction('Mark as ${s.label.toLowerCase()}', icon: ticketStatusStyle(s).icon, onTap: () => a.setTicketStatus(t, s)),
-    const MenuAction.divider(),
-    MenuAction('Open file', icon: Icons.open_in_new, onTap: t.path == null ? null : () => a.openWorkingFile(t.path!)),
+    if (t.url != null)
+      MenuAction('Open in ${c.ticketStore.label}', icon: Icons.open_in_new, onTap: () => a.openTicketPage(t))
+    else
+      MenuAction('Open file', icon: Icons.open_in_new, onTap: t.path == null ? null : () => a.openWorkingFile(t.path!)),
     MenuAction(
       'Copy id',
       icon: Icons.content_copy,
@@ -79,8 +85,10 @@ class _TicketsViewState extends State<TicketsView> {
         c.onMessage?.call('Copied ${t.id}');
       },
     ),
-    const MenuAction.divider(),
-    MenuAction('Delete…', icon: Icons.delete_outline, danger: true, onTap: () => a.deleteTicket(t)),
+    if (c.ticketStore.canDelete) ...[
+      const MenuAction.divider(),
+      MenuAction('Delete…', icon: Icons.delete_outline, danger: true, onTap: () => a.deleteTicket(t)),
+    ],
   ];
 
   @override
@@ -88,11 +96,15 @@ class _TicketsViewState extends State<TicketsView> {
     final scheme = Theme.of(context).colorScheme;
     final actions = RepoActions(context, c);
     final changes = c.ticketChanges;
-    if (c.tickets.isEmpty && changes.isEmpty) return _Empty(onNew: actions.newTicket);
+    if (c.ticketStore.isLocal && c.ticketsError == null && c.tickets.isEmpty && changes.isEmpty) {
+      return _Empty(onNew: actions.newTicket, onTracker: actions.trackerSettings);
+    }
 
     final shown = _shown;
     final selected = c.selectedTicket ?? shown.firstOrNull;
     final changed = {for (final f in changes) f.path: f};
+    // Wide enough for the longest id shown: "T-12" or "SPRIG-1234".
+    final idWidth = (shown.fold<int>(4, (n, t) => t.id.length > n ? t.id.length : n) * 7.6 + 10).clamp(50.0, 130.0);
 
     final list = Column(
       children: [
@@ -124,7 +136,7 @@ class _TicketsViewState extends State<TicketsView> {
                         label: Text(s.label, style: const TextStyle(fontSize: 12.5)),
                         tooltip: switch (s) {
                           _Scope.open => 'Tickets that are open or in progress',
-                          _Scope.mine => 'Open tickets assigned to ${c.userName.isEmpty ? 'you' : c.userName}',
+                          _Scope.mine => 'Open tickets assigned to ${c.ticketUser.isEmpty ? 'you' : c.ticketUser}',
                           _Scope.all => 'Every ticket, done ones included',
                         },
                       ),
@@ -141,6 +153,18 @@ class _TicketsViewState extends State<TicketsView> {
             ),
           ),
         ),
+        _TrackerLine(c: c, onSettings: actions.trackerSettings),
+        if (c.ticketsLoading) const LinearProgressIndicator(minHeight: 2),
+        if (c.ticketsError != null)
+          _Banner(
+            color: scheme.errorContainer,
+            onColor: scheme.onErrorContainer,
+            icon: Icons.error_outline,
+            text: c.ticketsError!,
+            action: c.ticketsNeedSignIn ? 'Sign in…' : 'Retry',
+            tooltip: c.ticketsNeedSignIn ? 'Open the tracker settings' : 'Fetch the tickets again',
+            onAction: c.ticketsNeedSignIn ? actions.trackerSettings : c.reloadTickets,
+          ),
         for (final id in c.duplicateTicketIds) _DuplicateBanner(c: c, id: id),
         if (changes.isNotEmpty)
           _Banner(
@@ -156,7 +180,10 @@ class _TicketsViewState extends State<TicketsView> {
         Expanded(
           child: shown.isEmpty
               ? Center(
-                  child: Text(c.tickets.isEmpty ? 'No tickets' : 'No tickets match', style: TextStyle(color: scheme.outline)),
+                  child: Text(
+                    c.ticketsLoading && c.tickets.isEmpty ? 'Loading…' : (c.tickets.isEmpty ? 'No tickets' : 'No tickets match'),
+                    style: TextStyle(color: scheme.outline),
+                  ),
                 )
               : ListView.builder(
                   itemCount: shown.length,
@@ -164,9 +191,10 @@ class _TicketsViewState extends State<TicketsView> {
                   itemBuilder: (context, i) {
                     final t = shown[i];
                     return _TicketRow(
-                      key: ValueKey(t.path),
+                      key: ValueKey(t.key),
                       ticket: t,
-                      selected: t.path == selected?.path,
+                      idWidth: idWidth,
+                      selected: t.key == selected?.key,
                       change: changed[t.path],
                       onTap: () => c.selectTicket(t),
                       onSecondary: (pos) {
@@ -190,14 +218,19 @@ class _TicketsViewState extends State<TicketsView> {
           ? Center(
               child: Text('Select a ticket', style: TextStyle(color: scheme.outline)),
             )
-          : _TicketDetail(key: ValueKey(selected.path), c: c, ticket: selected, actions: actions, menu: () => _menu(actions, selected)),
+          // Pinned to the top: the pane gives it loose height, and a short ticket would otherwise sit in the middle.
+          : Align(
+              alignment: Alignment.topCenter,
+              child: _TicketDetail(key: ValueKey(selected.key), c: c, ticket: selected, actions: actions, menu: () => _menu(actions, selected)),
+            ),
     );
   }
 }
 
 class _Empty extends StatelessWidget {
   final VoidCallback onNew;
-  const _Empty({required this.onNew});
+  final VoidCallback onTracker;
+  const _Empty({required this.onNew, required this.onTracker});
 
   @override
   Widget build(BuildContext context) {
@@ -220,8 +253,52 @@ class _Empty extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             FilledButton.icon(onPressed: onNew, icon: const Icon(Icons.add, size: 18), label: const Text('New ticket')),
+            const SizedBox(height: 8),
+            TextButton(onPressed: onTracker, child: const Text('Use Jira instead…')),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Says which tracker the tickets are in, with its settings and, for a tracker on the network, a reload.
+class _TrackerLine extends StatelessWidget {
+  final RepoController c;
+  final VoidCallback onSettings;
+  const _TrackerLine({required this.c, required this.onSettings});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final store = c.ticketStore;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 4, 2),
+      child: Row(
+        children: [
+          Icon(store.isLocal ? Icons.folder_outlined : Icons.cloud_outlined, size: 15, color: scheme.outline),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '${store.label} · ${store.place}',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: scheme.outline),
+            ),
+          ),
+          if (!store.isLocal)
+            IconButton(
+              tooltip: 'Fetch the tickets again',
+              visualDensity: VisualDensity.compact,
+              onPressed: c.ticketsLoading ? null : c.reloadTickets,
+              icon: const Icon(Icons.refresh, size: 17),
+            ),
+          IconButton(
+            tooltip: 'Ticket tracker…',
+            visualDensity: VisualDensity.compact,
+            onPressed: onSettings,
+            icon: const Icon(Icons.settings_outlined, size: 17),
+          ),
+        ],
       ),
     );
   }
@@ -256,6 +333,7 @@ class _Banner extends StatelessWidget {
         Expanded(
           child: Text(
             text,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: onColor),
           ),
@@ -297,13 +375,22 @@ class _DuplicateBanner extends StatelessWidget {
 
 class _TicketRow extends StatefulWidget {
   final Ticket ticket;
+  final double idWidth;
   final bool selected;
 
   /// The ticket file's uncommitted change, if it has one.
   final FileChange? change;
   final VoidCallback onTap;
   final void Function(Offset) onSecondary;
-  const _TicketRow({super.key, required this.ticket, required this.selected, required this.change, required this.onTap, required this.onSecondary});
+  const _TicketRow({
+    super.key,
+    required this.ticket,
+    required this.idWidth,
+    required this.selected,
+    required this.change,
+    required this.onTap,
+    required this.onSecondary,
+  });
 
   @override
   State<_TicketRow> createState() => _TicketRowState();
@@ -333,12 +420,12 @@ class _TicketRowState extends State<_TicketRow> {
           child: Row(
             children: [
               Tooltip(
-                message: t.status.label,
+                message: t.statusLabel,
                 child: Icon(st.icon, size: 16, color: st.color),
               ),
               const SizedBox(width: 8),
               SizedBox(
-                width: 50,
+                width: widget.idWidth,
                 child: Text(
                   t.id,
                   overflow: TextOverflow.ellipsis,
@@ -352,7 +439,7 @@ class _TicketRowState extends State<_TicketRow> {
                   style: TextStyle(fontSize: 13.5, color: done ? scheme.outline : null, decoration: done ? TextDecoration.lineThrough : null),
                 ),
               ),
-              if (t.type != 'task') ...[const SizedBox(width: 6), _TypeBadge(t.type)],
+              if (t.type.toLowerCase() != 'task') ...[const SizedBox(width: 6), _TypeBadge(t.type)],
               if (widget.change != null) ...[const SizedBox(width: 6), StatusBadge(changeStyle(widget.change!.kind))],
               if (t.assignee.isNotEmpty) ...[const SizedBox(width: 6), Avatar(name: t.assignee, email: '', size: 18)],
             ],
@@ -370,7 +457,7 @@ class _TypeBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = switch (type) {
+    final color = switch (type.toLowerCase()) {
       'bug' => const Color(0xFFFF6B6B),
       'feature' => const Color(0xFFB57CFF),
       _ => scheme.outline,
@@ -399,6 +486,17 @@ class _TicketDetail extends StatefulWidget {
 
 class _TicketDetailState extends State<_TicketDetail> {
   final _comment = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    // The first ticket of a tracker's list is shown without having been clicked: get its description too.
+    if (!widget.ticket.detailed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.c.selectTicket(widget.ticket);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -439,44 +537,39 @@ class _TicketDetailState extends State<_TicketDetail> {
         children: [
           Row(
             children: [
-              PopupMenuButton<TicketStatus>(
-                tooltip: 'Change status',
-                onSelected: (s) => actions.setTicketStatus(t, s),
-                itemBuilder: (_) => [
-                  for (final s in TicketStatus.values)
-                    PopupMenuItem(
-                      value: s,
-                      height: 34,
+              // The statuses a ticket can move to depend on the tracker, so they are asked for on the click.
+              Builder(
+                builder: (context) => Tooltip(
+                  message: 'Change status',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(7),
+                    onTap: () {
+                      final box = context.findRenderObject() as RenderBox;
+                      actions.pickTicketStatus(t, box.localToGlobal(Offset(0, box.size.height)));
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
+                      decoration: BoxDecoration(
+                        color: st.color.withValues(alpha: 0.15),
+                        border: Border.all(color: st.color.withValues(alpha: 0.55)),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
                       child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(ticketStatusStyle(s).icon, size: 17, color: ticketStatusStyle(s).color),
-                          const SizedBox(width: 10),
-                          Text(s.label, style: const TextStyle(fontSize: 13.5)),
+                          Icon(st.icon, size: 15, color: st.color),
+                          const SizedBox(width: 6),
+                          Text(t.statusLabel, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          Icon(Icons.arrow_drop_down, size: 18, color: scheme.outline),
                         ],
                       ),
                     ),
-                ],
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
-                  decoration: BoxDecoration(
-                    color: st.color.withValues(alpha: 0.15),
-                    border: Border.all(color: st.color.withValues(alpha: 0.55)),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(st.icon, size: 15, color: st.color),
-                      const SizedBox(width: 6),
-                      Text(t.status.label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                      Icon(Icons.arrow_drop_down, size: 18, color: scheme.outline),
-                    ],
                   ),
                 ),
               ),
               const SizedBox(width: 10),
               Text(t.id, style: monoStyle.copyWith(fontSize: 13, color: scheme.outline)),
-              if (t.type != 'task') ...[const SizedBox(width: 8), _TypeBadge(t.type)],
+              if (t.type.toLowerCase() != 'task') ...[const SizedBox(width: 8), _TypeBadge(t.type)],
               const Spacer(),
               if (t.isOpen)
                 Tooltip(
@@ -542,7 +635,15 @@ class _TicketDetailState extends State<_TicketDetail> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                if (t.body.isEmpty) Text('No description', style: dim) else MarkdownLite(t.body, spans: spans),
+                if (!t.detailed)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                else if (t.body.isEmpty)
+                  Text('No description', style: dim)
+                else
+                  MarkdownLite(t.body, spans: spans),
               ],
             ),
           ),
@@ -608,6 +709,7 @@ class _TicketDetailState extends State<_TicketDetail> {
             bindings: {const SingleActivator(LogicalKeyboardKey.enter, control: true): _addComment},
             child: TextField(
               controller: _comment,
+              enabled: t.detailed,
               minLines: 2,
               maxLines: 8,
               onChanged: (_) => setState(() {}),

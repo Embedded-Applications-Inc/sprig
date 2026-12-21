@@ -4,29 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
-
-/// Where a repository's tickets live. The local store keeps them as files in
-/// the repository; trackers such as Jira are added as further implementations.
-abstract class TicketStore {
-  /// Shown in the UI, e.g. "Local (.tickets/)".
-  String get label;
-
-  /// Matches a ticket id inside a commit message or branch name.
-  RegExp get idPattern;
-
-  /// The id as the store writes it, for one that [idPattern] matched.
-  String normalizeId(String match);
-
-  Future<List<Ticket>> load();
-
-  /// Saves a new ticket and returns it with its id. The id's number is above
-  /// every existing ticket's and above [above].
-  Future<Ticket> create(Ticket draft, {int above = 0});
-
-  Future<Ticket> save(Ticket ticket);
-
-  Future<void> delete(Ticket ticket);
-}
+import 'store.dart';
 
 /// Tickets as Markdown files in the repository's `.tickets/` folder, one file
 /// per ticket, so they are committed, branched and merged with the code.
@@ -59,7 +37,48 @@ class LocalTicketStore implements TicketStore {
   LocalTicketStore(this.repoPath);
 
   @override
-  String get label => 'Local ($folder/)';
+  String get label => 'Local';
+
+  @override
+  String get place => '$folder/';
+
+  @override
+  bool get isLocal => true;
+
+  /// `git config user.name`, which the owner sets once it is known.
+  @override
+  String userName = '';
+
+  @override
+  String get userId => '';
+
+  @override
+  bool get canDelete => true;
+
+  @override
+  Future<Ticket> fetch(Ticket ticket) async => ticket;
+
+  @override
+  Future<List<String>> types() async => Ticket.types;
+
+  @override
+  Future<Ticket> addComment(Ticket ticket, String body, {required String author}) => save(
+    ticket.copyWith(
+      comments: [
+        ...ticket.comments,
+        TicketComment(author: author, date: DateTime.now(), body: body.trim()),
+      ],
+    ),
+  );
+
+  @override
+  Future<List<TicketTransition>> transitions(Ticket ticket) async => [
+    for (final s in TicketStatus.values)
+      if (s != ticket.status) TicketTransition(id: s.wire, name: s.label, to: s),
+  ];
+
+  @override
+  Future<Ticket> transition(Ticket ticket, TicketTransition to) => save(ticket.copyWith(status: to.to));
 
   @override
   RegExp get idPattern => idRegExp;
@@ -116,7 +135,7 @@ class LocalTicketStore implements TicketStore {
   }
 
   @override
-  Future<Ticket> save(Ticket ticket) async {
+  Future<Ticket> save(Ticket ticket, {Ticket? previous}) async {
     final path = ticket.path;
     if (path == null) throw ArgumentError('A new ticket is saved with create()');
     final file = File(p.join(repoPath, path));

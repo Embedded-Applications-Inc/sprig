@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'collections.dart';
 import 'git/repository.dart';
 import 'repo_controller.dart';
+import 'secrets.dart';
 import 'ui/actions.dart';
 import 'ui/dialogs.dart';
 import 'ui/first_commit_dialog.dart';
@@ -93,6 +94,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   List<String> get _recent => widget.prefs.getStringList('recent') ?? [];
 
+  /// Sign-ins for ticket trackers, shared by every tab.
+  late final TicketAccounts _accounts = TicketAccounts(widget.prefs, SecretStore.forPlatform(widget.prefs));
+
   @override
   void initState() {
     super.initState();
@@ -167,7 +171,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   RepoController _newTab(String root) {
-    final c = RepoController(GitRepository(root))..onMessage = _toast;
+    final c = RepoController(GitRepository(root))
+      ..onMessage = _toast
+      ..accounts = _accounts;
     // Remember each repository's log view (branches shown, walk options).
     final saved = widget.prefs.getString('view:$root');
     if (saved != null) {
