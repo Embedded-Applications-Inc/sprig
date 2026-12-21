@@ -18,7 +18,13 @@ import 'package:sprig/ui/repo_page.dart';
 import 'package:sprig/ui/theme.dart';
 
 const _email = 'sam@example.com';
+
+/// A token made without scopes: accepted at the site's own address.
 const _token = 'test-token';
+
+/// Tokens made with scopes: accepted only through the gateway, the second without the scope to write.
+const _scopedToken = 'scoped-token';
+const _readOnlyToken = 'scoped-read-only';
 
 Map<String, dynamic> _text(String s, [String? mark]) => {
   'type': 'text',
@@ -96,7 +102,7 @@ class FakeJira {
   Map<String, dynamic> _issue(String key) => {'key': key, 'fields': issues[key]};
 
   Future<void> _handle(HttpRequest req) async {
-    final path = req.uri.path;
+    var path = req.uri.path;
     final text = await utf8.decoder.bind(req).join();
     final body = text.isEmpty ? <String, dynamic>{} : jsonDecode(text) as Map<String, dynamic>;
     requests.add('${req.method} $path');
@@ -111,10 +117,22 @@ class FakeJira {
       req.response.close();
     }
 
-    if (req.headers.value('authorization') != 'Basic ${base64Encode(utf8.encode('$_email:$_token'))}') {
+    // The cloud id is given out without a sign-in, as on a real site.
+    if (req.uri.path == '/_edge/tenant_info') return reply(200, {'cloudId': 'cloud-1'});
+    // This server is also the gateway: the same API under /ex/jira/<cloud id>, for tokens made with scopes.
+    const gatewayPrefix = '/ex/jira/cloud-1';
+    final viaGateway = req.uri.path.startsWith(gatewayPrefix);
+    if (viaGateway) path = path.substring(gatewayPrefix.length);
+    String basic(String token) => 'Basic ${base64Encode(utf8.encode('$_email:$token'))}';
+    final auth = req.headers.value('authorization');
+    final accepted = viaGateway ? (auth == basic(_scopedToken) || auth == basic(_readOnlyToken)) : auth == basic(_token);
+    if (!accepted) {
       return reply(401, {
         'errorMessages': ['Client must be authenticated to access this resource.'],
       });
+    }
+    if (auth == basic(_readOnlyToken) && req.method != 'GET' && path != '/rest/api/3/search/jql') {
+      return reply(401, {'code': 401, 'message': 'Unauthorized; scope does not match'});
     }
     final issue = RegExp(r'^/rest/api/3/issue/([^/]+)(/transitions|/comment)?$').firstMatch(path);
     if (path == '/rest/api/3/myself') {
@@ -337,7 +355,7 @@ void main() {
     late JiraTicketStore store;
 
     JiraTicketStore storeWith(String token, {String project = 'SPRIG'}) =>
-        JiraTicketStore(JiraClient(jira.site, () async => JiraCredentials(_email, token)), project);
+        JiraTicketStore(JiraClient(jira.site, () async => JiraCredentials(_email, token), gateway: jira.site), project);
 
     setUp(() async {
       jira = FakeJira();
@@ -479,6 +497,41 @@ void main() {
       // The token is never sent over plain http to another machine.
       final plain = JiraTicketStore(JiraClient('http://jira.example.com', () async => const JiraCredentials(_email, _token)), 'SPRIG');
       await expectLater(plain.load(), throwsA(isA<TicketStoreException>().having((e) => e.message, 'message', contains('https'))));
+    });
+
+    test('a token made with scopes goes through the gateway', () async {
+      final scoped = storeWith(_scopedToken);
+      expect(scoped.client.usesGateway, isFalse);
+      expect((await scoped.load()).map((t) => t.id), ['SPRIG-3', 'SPRIG-2', 'SPRIG-1']);
+      expect(scoped.userName, 'Sam Lee');
+      expect(scoped.client.usesGateway, isTrue);
+      // The site refused it once; after that every request goes straight to the gateway.
+      expect(jira.requests.where((r) => r == 'GET /rest/api/3/myself'), hasLength(1));
+      expect(jira.requests.where((r) => r == 'GET /_edge/tenant_info'), hasLength(1));
+      final before = jira.requests.length;
+      await scoped.fetch((await scoped.load()).first);
+      expect(jira.requests.skip(before).every((r) => r.contains('/ex/jira/cloud-1/')), isTrue);
+      final made = await scoped.create(Ticket(id: '', title: 'Through the gateway', type: 'Task', created: DateTime.now()));
+      expect(made.id, 'SPRIG-4');
+
+      // A token made without scopes still never touches the gateway.
+      final classic = storeWith(_token);
+      await classic.load();
+      expect(classic.client.usesGateway, isFalse);
+    });
+
+    test('a token without the scope to write says which scopes are needed', () async {
+      final readOnly = storeWith(_readOnlyToken);
+      final list = await readOnly.load();
+      expect(list, hasLength(3));
+      await expectLater(
+        readOnly.addComment(list.first, 'hello', author: ''),
+        throwsA(
+          isA<TicketStoreException>()
+              .having((e) => e.missingScope, 'missingScope', isTrue)
+              .having((e) => e.message, 'message', allOf(contains('read:jira-work'), contains('write:jira-work'), contains('read:jira-user'))),
+        ),
+      );
     });
 
     test('site addresses', () {
@@ -642,6 +695,85 @@ void main() {
       expect(c.tickets, isEmpty);
       final t = (await c.createTicket(Ticket(id: '', title: 'A local one', created: DateTime.now())))!;
       expect(t.id, 'T-1');
+    }, timeout: slow);
+
+    testWidgets('setting up Jira from the dialog: the buttons come on once the form is complete', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Future<void> settle([int rounds = 8]) async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        for (var i = 0; i < rounds; i++) {
+          await Future.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+        }
+      }
+
+      bool enabled(String label) =>
+          tester.widget<ButtonStyleButton>(find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>()).first).onPressed !=
+          null;
+      Future<void> type(String label, String text) async {
+        await tester.enterText(find.widgetWithText(TextField, label), text);
+        await settle(2);
+      }
+
+      await tester.runAsync(() async {
+        HttpOverrides.global = null;
+        // Start from a repository with local tickets, as a first-time setup does.
+        await const TicketsConfig().write(dir.path);
+        await c.refresh(selectHead: true);
+        expect(c.ticketStore.isLocal, isTrue);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: Scaffold(body: RepoPage(c: c, sidebarMaxRows: 15)),
+          ),
+        );
+        await settle();
+        final ctx = tester.element(find.byType(RepoPage));
+        RepoActions(ctx, c).trackerSettings();
+        await settle();
+
+        await tester.tap(find.text('Jira'));
+        await settle(2);
+        expect(enabled('Save'), isFalse);
+        expect(find.textContaining('Still needed: Enter the Jira site'), findsOneWidget);
+
+        await type('Site', jira.site);
+        expect(find.textContaining('Still needed: Enter the project key'), findsOneWidget);
+        await type('Project key', 'sprig');
+        expect(find.textContaining('Still needed: Enter the email'), findsOneWidget);
+        await type('Your Atlassian email', _email);
+        expect(find.textContaining('Still needed: Paste an API token'), findsOneWidget);
+        expect(enabled('Save'), isFalse);
+        expect(enabled('Test connection'), isFalse);
+        await type('API token', _token);
+        expect(find.textContaining('Still needed'), findsNothing);
+        expect(enabled('Save'), isTrue);
+        expect(enabled('Test connection'), isTrue);
+
+        await tester.tap(find.text('Test connection'));
+        for (var i = 0; i < 100 && find.textContaining('Signed in as').evaluate().isEmpty; i++) {
+          await Future.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+        }
+        expect(find.text('Signed in as Sam Lee. Project SPRIG is "Sprig".'), findsOneWidget);
+
+        await tester.tap(find.text('Save'));
+        for (var i = 0; i < 200 && c.tickets.isEmpty; i++) {
+          await Future.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+        }
+        expect(c.ticketsConfig.isJira, isTrue);
+        expect(c.ticketsConfig.project, 'SPRIG');
+        expect(await accounts.jira(jira.site), (email: _email, token: _token));
+        expect(c.tickets.map((t) => t.id), ['SPRIG-2', 'SPRIG-1']);
+
+        await tester.pumpWidget(const SizedBox());
+        await settle(20);
+      });
     }, timeout: slow);
 
     // The body runs inside runAsync: the view starts real git processes and

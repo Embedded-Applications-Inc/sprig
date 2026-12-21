@@ -17,7 +17,10 @@ class TicketStoreException implements Exception {
 
   /// True when the sign-in is missing or was refused, so the settings are where to go.
   final bool needsSignIn;
-  TicketStoreException(this.message, {this.needsSignIn = false});
+
+  /// True when the sign-in was accepted but its token isn't allowed to do this.
+  final bool missingScope;
+  TicketStoreException(this.message, {this.needsSignIn = false, this.missingScope = false});
 
   @override
   String toString() => message;

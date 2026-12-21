@@ -6,6 +6,7 @@ import '../tickets/jira.dart';
 import '../tickets/local_store.dart';
 import '../tickets/store.dart';
 import 'actions.dart';
+import 'theme.dart';
 
 /// Chooses where the repository's tickets live (local files or Jira) and signs in to Jira.
 Future<void> showTrackerSettings(BuildContext context, RepoController c) => showDialog<void>(
@@ -74,8 +75,9 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
   String? get _problem {
     if (_provider != TicketsConfig.jira) return null;
     if (_siteUrl == null) return 'Enter the Jira site, e.g. https://yourcompany.atlassian.net';
-    if (_project.text.trim().isEmpty) return 'Enter the project key, e.g. SPRIG';
-    if (_email.text.trim().isEmpty || _tokenToUse.isEmpty) return 'Enter your Atlassian email and an API token';
+    if (_project.text.trim().isEmpty) return 'Enter the project key: the letters before the number in an issue id, e.g. SPRIG for SPRIG-12';
+    if (_email.text.trim().isEmpty) return 'Enter the email you sign in to Atlassian with';
+    if (_tokenToUse.isEmpty) return 'Paste an API token';
     return null;
   }
 
@@ -192,7 +194,7 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
                           setState(() => _result = null);
                           _loadSaved();
                         },
-                        decoration: const InputDecoration(labelText: 'Site', hintText: 'https://yourcompany.atlassian.net'),
+                        decoration: const InputDecoration(labelText: 'Site', hintText: 'for example https://yourcompany.atlassian.net'),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -200,7 +202,7 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
                       child: TextField(
                         controller: _project,
                         onChanged: (_) => setState(() => _result = null),
-                        decoration: const InputDecoration(labelText: 'Project key', hintText: 'SPRIG'),
+                        decoration: const InputDecoration(labelText: 'Project key', hintText: 'for example ABC'),
                       ),
                     ),
                   ],
@@ -245,6 +247,32 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
                     TextButton(onPressed: () => RepoActions.launch(_tokensPage), child: const Text('Create a token…')),
                   ],
                 ),
+                const SizedBox(height: 4),
+                // Selectable, so the scope names can be copied into the search box on Atlassian's page.
+                SelectableText.rich(
+                  TextSpan(
+                    style: note,
+                    children: [
+                      const TextSpan(
+                        text: 'On that page, "Create API token" (without scopes) needs nothing more. With "Create API token with scopes", choose ',
+                      ),
+                      const TextSpan(
+                        text: 'Jira',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const TextSpan(text: ' and these three scopes, the least Sprig works with:\n'),
+                      TextSpan(
+                        text: JiraClient.scopes.join('   '),
+                        style: monoStyle.copyWith(fontSize: 12, color: scheme.onSurface),
+                      ),
+                      const TextSpan(
+                        text:
+                            '\nread:jira-work lists and shows issues, write:jira-work creates and changes them, read:jira-user tells Sprig who you are. ',
+                      ),
+                      const TextSpan(text: 'A token lasts at most a year.'),
+                    ],
+                  ),
+                ),
               ] else if (c.ticketsConfig.isJira)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -257,6 +285,20 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
                     'The $localCount local ticket${localCount == 1 ? '' : 's'} in ${LocalTicketStore.folder}/ stay${localCount == 1 ? 's' : ''} in the repository, '
                     'but ${localCount == 1 ? 'is' : 'are'} not shown while Jira is the tracker.',
                     style: note,
+                  ),
+                ),
+              // Test connection and Save stay off until the form is complete; say what it is waiting for.
+              if (problem != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline, size: 16, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('Still needed: $problem', style: TextStyle(fontSize: 12.5, color: scheme.primary)),
+                      ),
+                    ],
                   ),
                 ),
               if (_result != null)

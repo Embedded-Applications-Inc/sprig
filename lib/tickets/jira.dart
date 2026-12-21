@@ -14,11 +14,29 @@ class JiraCredentials {
 }
 
 /// Calls the Jira Cloud REST API (version 3) of one site.
+///
+/// An API token made without scopes is accepted at the site's own address. One
+/// made with scopes is only accepted through Atlassian's API gateway, under
+/// the site's cloud id. A request the site refuses is therefore tried through
+/// the gateway, and once that has worked the gateway is used from then on.
 class JiraClient {
+  /// The scopes a token made with scopes needs for everything Sprig does:
+  /// reading issues and projects, changing issues, and reading who the user is.
+  static const scopes = ['read:jira-work', 'write:jira-work', 'read:jira-user'];
+
   /// The site, e.g. `https://example.atlassian.net`, without a trailing slash.
   final String site;
   final Future<JiraCredentials?> Function() credentials;
-  JiraClient(this.site, this.credentials);
+
+  /// Atlassian's API gateway; tests point it at their own server.
+  final String gateway;
+  JiraClient(this.site, this.credentials, {this.gateway = 'https://api.atlassian.com'});
+
+  /// The site's address behind the gateway, once a request through it has worked.
+  String? _gatewayBase;
+
+  /// True once the token turned out to be one that only the gateway accepts.
+  bool get usesGateway => _gatewayBase != null;
 
   String get host => Uri.tryParse(site)?.host ?? site;
 
@@ -29,17 +47,49 @@ class JiraClient {
     if (cred == null || cred.email.isEmpty || cred.token.isEmpty) {
       throw TicketStoreException('Sprig has no Jira sign-in for $host yet.', needsSignIn: true);
     }
-    final uri = Uri.parse('$site$path').replace(queryParameters: query);
+    final viaGateway = _gatewayBase;
+    if (viaGateway != null) return _request(method, '$viaGateway$path', cred, body: body, query: query);
+    try {
+      return await _request(method, '$site$path', cred, body: body, query: query);
+    } on TicketStoreException catch (refused) {
+      if (!refused.needsSignIn) rethrow;
+      // Refused at the site: a token made with scopes, if the gateway takes it.
+      final base = await _findGateway();
+      if (base == null) rethrow;
+      try {
+        final reply = await _request(method, '$base$path', cred, body: body, query: query);
+        _gatewayBase = base;
+        return reply;
+      } on TicketStoreException catch (e) {
+        // Only "the token lacks a scope" says more than the site's refusal did.
+        if (e.missingScope) rethrow;
+        throw refused;
+      }
+    }
+  }
+
+  /// The gateway address for [site], from the cloud id the site gives out; null if it doesn't.
+  Future<String?> _findGateway() async {
+    try {
+      final info = await _request('GET', '$site/_edge/tenant_info', null);
+      final id = info is Map ? '${info['cloudId'] ?? ''}' : '';
+      return id.isEmpty ? null : '$gateway/ex/jira/$id';
+    } on TicketStoreException {
+      return null;
+    }
+  }
+
+  Future<dynamic> _request(String method, String url, JiraCredentials? cred, {Object? body, Map<String, String>? query}) async {
+    final uri = Uri.parse(url).replace(queryParameters: query);
     // The token goes in every request, so never send it unencrypted (a local test server aside).
     if (uri.scheme != 'https' && !const {'localhost', '127.0.0.1', '::1'}.contains(uri.host)) {
-      throw TicketStoreException('Sprig only signs in to Jira over https, and $site is not.');
+      throw TicketStoreException('Sprig only signs in to Jira over https, and ${uri.scheme}://${uri.host} is not.');
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final req = await client.openUrl(method, uri);
-      req.headers
-        ..set('accept', 'application/json')
-        ..set('authorization', 'Basic ${base64Encode(utf8.encode('${cred.email}:${cred.token}'))}');
+      req.headers.set('accept', 'application/json');
+      if (cred != null) req.headers.set('authorization', 'Basic ${base64Encode(utf8.encode('${cred.email}:${cred.token}'))}');
       if (body != null) {
         req.headers.set('content-type', 'application/json; charset=utf-8');
         req.add(utf8.encode(jsonEncode(body)));
@@ -53,7 +103,14 @@ class JiraClient {
         json = null;
       }
       if (res.statusCode >= 200 && res.statusCode < 300) return json;
-      throw TicketStoreException(_problem(res.statusCode, json), needsSignIn: res.statusCode == 401);
+      final said = _said(json);
+      // The gateway's refusal of a token without the scope for this request.
+      final scope = (res.statusCode == 401 || res.statusCode == 403) && said.toLowerCase().contains('scope');
+      throw TicketStoreException(
+        scope ? _scopeProblem : _problem(res.statusCode, said),
+        needsSignIn: res.statusCode == 401 || scope,
+        missingScope: scope,
+      );
     } on TimeoutException {
       throw TicketStoreException('$host took too long to answer.');
     } on SocketException catch (e) {
@@ -67,24 +124,28 @@ class JiraClient {
     }
   }
 
-  /// What went wrong, from Jira's error reply where it sent one.
-  String _problem(int status, Object? json) {
-    final said = <String>[
-      if (json is Map) ...[
-        for (final m in json['errorMessages'] as List? ?? const []) '$m',
-        if (json['errors'] is Map)
-          for (final e in (json['errors'] as Map).entries) '${e.key}: ${e.value}',
-        if (json['message'] is String) json['message'] as String,
-      ],
-    ].where((s) => s.trim().isNotEmpty).join(' ');
-    return switch (status) {
-      401 => "Jira didn't accept the email and API token for $host.",
-      403 => 'Jira says you are not allowed to do that${said.isEmpty ? '' : ': $said'}',
-      404 => said.isEmpty ? "Jira couldn't find that on $host." : said,
-      429 => 'Jira is limiting requests right now. Try again in a moment.',
-      _ => said.isEmpty ? 'Jira returned $status.' : said,
-    };
-  }
+  static final _scopeProblem =
+      'The API token doesn\'t have a scope this needs. A token made with scopes needs these three for Jira: ${scopes.join(', ')}.';
+
+  /// What Jira's error reply says, where it sent one.
+  static String _said(Object? json) => <String>[
+    if (json is Map) ...[
+      for (final m in json['errorMessages'] as List? ?? const []) '$m',
+      if (json['errors'] is Map)
+        for (final e in (json['errors'] as Map).entries) '${e.key}: ${e.value}',
+      if (json['message'] is String) json['message'] as String,
+    ],
+  ].where((s) => s.trim().isNotEmpty).join(' ');
+
+  String _problem(int status, String said) => switch (status) {
+    401 =>
+      "Jira didn't accept the email and API token for $host. Check that the email is the one you sign in to Atlassian with, "
+          'and that the token was copied whole and hasn\'t expired.',
+    403 => 'Jira says you are not allowed to do that${said.isEmpty ? '' : ': $said'}',
+    404 => said.isEmpty ? "Jira couldn't find that on $host." : said,
+    429 => 'Jira is limiting requests right now. Try again in a moment.',
+    _ => said.isEmpty ? 'Jira returned $status.' : said,
+  };
 }
 
 /// The tickets of one Jira project.
