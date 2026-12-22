@@ -1,17 +1,21 @@
 # Builds a release of Sprig for Windows x64 and packages it as
-# dist\sprig-<version>-windows-x64.zip. Run on Windows from the repo root:
+# dist\sprig-<version>-windows-x64.zip, and as an installer (scripts\sprig.iss),
+# dist\sprig-<version>-windows-x64-setup.exe. Run on Windows from the repo root:
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\package_windows.ps1
 #
 # Needs: Flutter (stable), Visual Studio 2022 with the "Desktop development
 # with C++" workload, and Git for Windows (Sprig runs git.exe at runtime).
+# The installer needs Inno Setup 6.3 or later (winget install JRSoftware.InnoSetup). Without
+# it only the zip is built, with a warning; -RequireInstaller makes that an error, so that a
+# release (.release.json) can't pick up an older version's installer from dist.
 #
 # With -DeployTo <folder>, the unzipped app is also copied to that folder, replacing what was
 # there (build.cmd deploys to _deploy\sprig). A relative folder is taken from the repo root.
 #
 # Flutter doesn't have to be on PATH: the script also tries FLUTTER_ROOT and the usual
 # install folders, and -Flutter <path to flutter.bat, or the SDK folder> picks one outright.
-param([string]$DeployTo, [string]$Flutter)
+param([string]$DeployTo, [string]$Flutter, [switch]$RequireInstaller)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
@@ -36,10 +40,28 @@ function Find-Flutter([string]$given) {
 $flutterBat = Find-Flutter $Flutter
 Write-Host "Using $flutterBat"
 
+# Inno Setup's compiler, or $null. Its installer doesn't add it to PATH.
+function Find-InnoSetup {
+    $onPath = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { return $onPath.Source }
+    foreach ($root in (Join-Path $env:LOCALAPPDATA 'Programs'), ${env:ProgramFiles(x86)}, $env:ProgramFiles) {
+        if (-not $root) { continue }
+        $found = Get-Item (Join-Path $root 'Inno Setup *\ISCC.exe') -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+        if ($found) { return $found.FullName }
+    }
+}
+$iscc = Find-InnoSetup
+if (-not $iscc) {
+    $missing = 'Inno Setup not found, so the installer cannot be built. Get it with: winget install JRSoftware.InnoSetup'
+    if ($RequireInstaller) { throw $missing }
+    Write-Warning $missing
+}
+
 $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
 $name = "sprig-$version-windows-x64"
 $out = Join-Path 'dist' $name
 $zip = Join-Path 'dist' "$name.zip"
+$setup = Join-Path 'dist' "$name-setup.exe"
 
 # Build number = commits since the last v* release tag (0 on the tag itself), so
 # builds between releases are told apart in the title bar and file version.
@@ -53,6 +75,7 @@ if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 if (Test-Path $zip) { Remove-Item -Force $zip }
+if (Test-Path $setup) { Remove-Item -Force $setup }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item -Recurse 'build\windows\x64\runner\Release\*' $out
 
@@ -64,6 +87,13 @@ foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
 
 Compress-Archive -Path $out -DestinationPath $zip
 Write-Host "Built $zip"
+
+if ($iscc) {
+    & $iscc /Q "/DAppVersion=$version" "/DBuild=$build" "/DSourceDir=$((Resolve-Path $out).Path)" `
+        "/DOutputDir=$((Resolve-Path 'dist').Path)" "/DOutputName=$name-setup" 'scripts\sprig.iss'
+    if ($LASTEXITCODE -ne 0) { throw "Building the installer failed (ISCC exit code $LASTEXITCODE)" }
+    Write-Host "Built $setup"
+}
 
 if ($DeployTo) {
     $deploy = if ([IO.Path]::IsPathRooted($DeployTo)) { $DeployTo } else { Join-Path (Get-Location) $DeployTo }

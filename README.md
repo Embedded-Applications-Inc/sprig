@@ -75,14 +75,18 @@ tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.
 **Windows x64:** on a Windows PC with Flutter, Visual Studio 2022 ("Desktop development with C++") and Git for Windows, run this from the repo root:
 
 ```powershell
-.\build.cmd   # runs scripts\package_windows.ps1 -> dist\sprig-<version>-windows-x64.zip
+.\build.cmd   # runs scripts\package_windows.ps1 -> dist\sprig-<version>-windows-x64.zip and …-setup.exe
 ```
+
+The installer (`scripts\sprig.iss`) needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later: `winget install JRSoftware.InnoSetup`. Without it, the script warns and builds only the zip; with `-RequireInstaller`, as in `.release.json`, it stops instead.
 
 Flutter doesn't have to be on `PATH`: the script also looks in `FLUTTER_ROOT` and the usual install folders (`C:\_dev\flutter`, `C:\flutter`, `C:\src\flutter`, `%USERPROFILE%\flutter`, …). Otherwise point it at the SDK with `.\build.cmd -Flutter C:\path\to\flutter`.
 
 `build.cmd` also deploys the unzipped app to `_deploy\sprig`, replacing the copy there (close Sprig if it is running from that folder). Run `scripts\package_windows.ps1 -DeployTo <folder>` to deploy somewhere else, or without `-DeployTo` to only build the zip.
 
-Unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
+Run `sprig-<version>-windows-x64-setup.exe` to install Sprig for the current user, without admin rights: the app goes in `%LOCALAPPDATA%\Programs\Sprig`, with a Start menu entry and, if you want them, a desktop shortcut and the `sprig` command on your `PATH`. Running a newer installer updates it in place, and **Settings > Apps** removes it; your settings are kept either way. The installer isn't signed, so SmartScreen may warn about it: choose **More info**, then **Run anyway**.
+
+Or, without installing, unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
 
 The version comes from `version:` in `pubspec.yaml`. Both packaging scripts set the build number to the commits since the last `v*` tag, so the title bar reads `Sprig 0.1.0` for a release and `Sprig 0.1.0+3` three commits after it.
 
