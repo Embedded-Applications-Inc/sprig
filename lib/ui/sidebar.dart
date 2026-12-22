@@ -48,7 +48,9 @@ class _SidebarState extends State<Sidebar> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final actions = RepoActions(context, c);
-    final locals = c.refs.where((r) => r.kind == RefKind.localBranch && _match(r.name)).toList();
+    // The current branch first, then by name.
+    final branches = c.refs.where((r) => r.kind == RefKind.localBranch && _match(r.name));
+    final locals = [...branches.where((r) => r.isCurrent), ...branches.where((r) => !r.isCurrent)];
     final remotes = c.refs.where((r) => r.kind == RefKind.remoteBranch && _match(r.name)).toList();
     final tags = c.refs.where((r) => r.kind == RefKind.tag && _match(r.name)).toList().reversed.toList();
     final stashes = c.stashes.where((s) => _match(s.message)).toList();

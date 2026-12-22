@@ -255,6 +255,7 @@ class GitRepository {
     return parseRefs(out);
   }
 
+  /// Branches in the order git lists them (by name), then tags by version, oldest first.
   static List<GitRef> parseRefs(String out) {
     final refs = <GitRef>[];
     for (final line in const LineSplitter().convert(out)) {
@@ -295,7 +296,10 @@ class GitRepository {
         ),
       );
     }
-    return refs;
+    return [
+      ...refs.where((r) => r.kind != RefKind.tag),
+      ...refs.where((r) => r.kind == RefKind.tag).toList()..sort((a, b) => compareTagNames(a.name, b.name)),
+    ];
   }
 
   Future<List<StashEntry>> stashes() async {
