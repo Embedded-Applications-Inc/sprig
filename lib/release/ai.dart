@@ -49,10 +49,18 @@ class AiSettings {
   };
 }
 
+/// A model a provider offers: the [id] sent to its API and the [name] shown to people.
+typedef AiModel = ({String id, String name});
+
 /// Something that turns a prompt into release notes text.
 abstract class NotesWriter {
   /// Shown in the UI, "Claude Opus 5.5" or similar.
   String get label;
+
+  /// The models this credential can write notes with, newest first. Costs nothing,
+  /// so it doubles as the test of an API key.
+  /// Throws [NotesWriterException] with a message fit to show.
+  Future<List<AiModel>> models();
 
   /// Returns Markdown. Throws [NotesWriterException] with a message fit to show.
   Future<String> write({required String system, required String prompt});
@@ -129,7 +137,42 @@ class ClaudeNotesWriter implements NotesWriter {
   };
 
   @override
+  Future<List<AiModel>> models() async {
+    final json = await _send('GET', endpoint.resolve('models?limit=1000'), timeout: const Duration(seconds: 20));
+    return [
+      for (final m in json['data'] as List? ?? const [])
+        if (m is Map && m['id'] is String && _takesEffort(m))
+          (id: m['id'] as String, name: m['display_name'] as String? ?? m['id'] as String),
+    ];
+  }
+
+  /// False for a model that would reject the effort level [body] sends.
+  static bool _takesEffort(Map model) => switch (model['capabilities']) {
+    {'effort': {'medium': {'supported': false}}} => false,
+    _ => true,
+  };
+
+  @override
   Future<String> write({required String system, required String prompt}) async {
+    final json = await _send(
+      'POST',
+      endpoint,
+      headers: {'content-type': 'application/json', 'anthropic-beta': 'server-side-fallback-2026-07-01'},
+      body: body(system: system, prompt: prompt),
+      timeout: const Duration(minutes: 5),
+    );
+    if (json['stop_reason'] == 'refusal') throw NotesWriterException('Claude declined to write these notes.');
+    final out = [
+      for (final b in json['content'] as List? ?? const [])
+        if (b is Map && b['type'] == 'text') b['text'] as String,
+    ].join().trim();
+    if (out.isEmpty) throw NotesWriterException('Claude sent back no text');
+    return out;
+  }
+
+  /// Sends an authenticated request and returns the JSON object in the reply.
+  /// Every failure becomes a [NotesWriterException].
+  Future<Map> _send(String method, Uri url, {Map<String, String> headers = const {}, Object? body, required Duration timeout}) async {
     final cred = await credential();
     if (cred == null) {
       throw NotesWriterException(
@@ -137,42 +180,47 @@ class ClaudeNotesWriter implements NotesWriter {
       );
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-    try {
-      final req = await client.postUrl(endpoint);
+    Future<(int, String)> exchange() async {
+      final req = await client.openUrl(method, url);
       req.headers
-        ..set('content-type', 'application/json')
         ..set('anthropic-version', apiVersion)
-        ..set('anthropic-beta', 'server-side-fallback-2026-07-01')
         ..set(cred.$1, cred.$2);
-      req.add(utf8.encode(jsonEncode(body(system: system, prompt: prompt))));
-      final res = await req.close().timeout(const Duration(minutes: 5));
-      final text = await res.transform(utf8.decoder).join();
-      Object? json;
-      try {
-        json = jsonDecode(text);
-      } on FormatException {
-        json = null;
-      }
-      if (res.statusCode != 200) {
+      headers.forEach(req.headers.set);
+      if (body != null) req.add(utf8.encode(jsonEncode(body)));
+      final res = await req.close();
+      return (res.statusCode, await res.transform(const Utf8Decoder(allowMalformed: true)).join());
+    }
+
+    try {
+      final (status, text) = await exchange().timeout(timeout);
+      final json = _tryDecode(text);
+      if (status != 200) {
         final err = json is Map && json['error'] is Map ? (json['error'] as Map)['message'] : null;
-        throw NotesWriterException('Claude returned ${res.statusCode}${err == null ? '' : ': $err'}');
+        throw NotesWriterException('Claude returned $status${err == null ? '' : ': $err'}');
       }
       if (json is! Map) throw NotesWriterException('Claude sent a reply Sprig could not read');
-      if (json['stop_reason'] == 'refusal') throw NotesWriterException('Claude declined to write these notes.');
-      final out = [
-        for (final b in json['content'] as List? ?? const [])
-          if (b is Map && b['type'] == 'text') b['text'] as String,
-      ].join().trim();
-      if (out.isEmpty) throw NotesWriterException('Claude sent back no text');
-      return out;
+      return json;
     } on TimeoutException {
       throw NotesWriterException('Claude took too long to answer. Try again.');
     } on SocketException catch (e) {
       throw NotesWriterException("Couldn't reach Claude: ${e.message}");
     } on HttpException catch (e) {
       throw NotesWriterException("Couldn't reach Claude: ${e.message}");
+    } on TlsException catch (e) {
+      throw NotesWriterException("Couldn't reach Claude: ${e.message}");
+    } on FormatException {
+      // HttpHeaders refuses the credential, e.g. a key pasted with a curly quote.
+      throw NotesWriterException("The API key has characters a key can't contain. Copy it again.");
     } finally {
       client.close(force: true);
+    }
+  }
+
+  static Object? _tryDecode(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return null;
     }
   }
 }
