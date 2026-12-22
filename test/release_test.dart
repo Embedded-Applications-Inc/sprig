@@ -520,7 +520,9 @@ void main() {
         (id: 'claude-next', name: 'Claude Next'),
       ]);
       expect(request, 'GET /v1/models?limit=1000');
-      expect((headers['x-api-key'], headers['anthropic-version']), ('sk-test', ClaudeNotesWriter.apiVersion));
+      expect((headers['x-api-key'], headers['anthropic-version'], headers['anthropic-beta']), ('sk-test', ClaudeNotesWriter.apiVersion, ''));
+      await writer(token: 'tok').models();
+      expect((headers['authorization'], headers['anthropic-beta']), ('Bearer tok', 'oauth-2025-04-20'));
     });
 
     test('says why a key fails its test', () async {
@@ -533,6 +535,27 @@ void main() {
       await expectLater(writer(apiKey: 'bad').models(), says('invalid x-api-key'));
       await expectLater(writer(apiKey: 'sk-\u201cquoted\u201d').models(), says('Copy it again'));
       await expectLater(writer().models(), says('No Claude credential'));
+    });
+
+    test('signs in with ant, and says when it is missing or fails', () async {
+      final d = await Directory.systemTemp.createTemp('sprig_ant');
+      addTearDown(() => d.delete(recursive: true));
+      Future<String> fakeAnt(String name, int exitCode) async {
+        final f = File(p.join(d.path, Platform.isWindows ? '$name.bat' : name));
+        f.writeAsStringSync(
+          Platform.isWindows
+              ? '@echo off\r\necho %*> "%~dp0args.txt"\r\necho timed out waiting>&2\r\nexit /b $exitCode\r\n'
+              : '#!/bin/sh\necho "\$@" > "\$(dirname "\$0")/args.txt"\necho timed out waiting >&2\nexit $exitCode\n',
+        );
+        if (!Platform.isWindows) await Process.run('chmod', ['+x', f.path]);
+        return f.path;
+      }
+
+      Matcher says(String text) => throwsA(isA<NotesWriterException>().having((e) => e.message, 'message', contains(text)));
+      await ClaudeNotesWriter.runAntLogin(command: await fakeAnt('works', 0));
+      expect(File(p.join(d.path, 'args.txt')).readAsStringSync().trim(), 'auth login');
+      await expectLater(ClaudeNotesWriter.runAntLogin(command: await fakeAnt('fails', 1)), says('did not finish: timed out waiting'));
+      await expectLater(ClaudeNotesWriter.runAntLogin(command: p.join(d.path, 'missing')), says("couldn't find"));
     });
 
     test('AI settings round-trip and pick the writer', () async {

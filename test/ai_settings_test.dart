@@ -7,11 +7,14 @@ import 'package:sprig/release/ai.dart';
 import 'package:sprig/ui/settings_dialog.dart';
 import 'package:sprig/ui/theme.dart';
 
-/// Answers for the key "good" and fails for any other.
+/// Answers for the key "good", fails for any other, and has no other credential to use.
 class _FakeWriter implements NotesWriter {
   final String key;
   final Future<void>? gate;
-  _FakeWriter(this.key, this.gate);
+  final Future<void> Function() onSignIn;
+  _FakeWriter(this.key, this.gate, this.onSignIn);
+
+  bool _signedIn = false;
 
   @override
   String get label => 'Fake';
@@ -19,8 +22,15 @@ class _FakeWriter implements NotesWriter {
   @override
   Future<List<AiModel>> models() async {
     await gate;
-    if (key != 'good') throw NotesWriterException('Rejected "$key"');
+    if (key.isEmpty && !_signedIn) throw NoCredentialException('No credential');
+    if (key.isNotEmpty && key != 'good') throw NotesWriterException('Rejected "$key"');
     return const [(id: 'claude-opus-5-5', name: 'Claude Opus 5.5'), (id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6')];
+  }
+
+  @override
+  Future<void> signIn() async {
+    await onSignIn();
+    _signedIn = true;
   }
 
   @override
@@ -35,6 +45,10 @@ void main() {
   /// Replies wait for this when it is set.
   Completer<void>? gate;
 
+  /// What a sign-in in the browser does, and how often one was started.
+  late Future<void> Function() browser;
+  late int signIns;
+
   Future<void> open(WidgetTester tester, {Map<String, Object> saved = const {}}) async {
     tester.view.physicalSize = const Size(1000, 1000);
     tester.view.devicePixelRatio = 1;
@@ -43,6 +57,8 @@ void main() {
     prefs = await SharedPreferences.getInstance();
     tested = [];
     gate = null;
+    signIns = 0;
+    browser = () async {};
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.light),
@@ -55,7 +71,10 @@ void main() {
               writerFor: (s) {
                 if (!s.enabled) return null;
                 tested.add(s.apiKey);
-                return _FakeWriter(s.apiKey, gate?.future);
+                return _FakeWriter(s.apiKey, gate?.future, () {
+                  signIns++;
+                  return browser();
+                });
               },
             ),
             child: const Text('Open'),
@@ -83,6 +102,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Claude (Anthropic)').last);
     await tester.pumpAndSettle();
+
+    final prompt = find.text('Enter an API key, or press Test to sign in with your browser.');
+    expect(prompt, findsOneWidget);
+    final scheme = Theme.of(tester.element(prompt)).colorScheme;
+    expect(tester.widget<EditableText>(prompt).style.color, isNot(scheme.error), reason: 'nothing has gone wrong yet');
 
     await tester.enterText(keyField, 'go');
     await tester.pump(const Duration(milliseconds: 300));
@@ -135,6 +159,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Rejected "bad"'), findsOneWidget);
     expect(find.textContaining('works'), findsNothing);
+  });
+
+  testWidgets('Test signs in through the browser when there is no key', (tester) async {
+    await open(tester, saved: {'aiProvider': 'claude'});
+    expect(signIns, 0, reason: 'opening Settings must not open the browser');
+    final approved = Completer<void>();
+    browser = () => approved.future;
+    await tester.tap(find.text('Test'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Finish signing in in your browser…'), findsOneWidget);
+    approved.complete();
+    await tester.pumpAndSettle();
+    expect(signIns, 1);
+    expect(find.text('The sign-in works: 2 models available.'), findsOneWidget);
+  });
+
+  testWidgets('says why a sign-in failed, and never starts one for a rejected key', (tester) async {
+    await open(tester, saved: {'aiProvider': 'claude'});
+    browser = () async => throw NotesWriterException('ant is missing');
+    await press(tester, 'Test');
+    expect(find.text('ant is missing'), findsOneWidget);
+    await tester.enterText(keyField, 'bad');
+    await press(tester, 'Test');
+    expect(find.text('Rejected "bad"'), findsOneWidget);
+    expect(signIns, 1);
   });
 
   testWidgets('keeps a saved model that the key no longer lists', (tester) async {
