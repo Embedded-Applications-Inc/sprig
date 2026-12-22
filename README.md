@@ -93,7 +93,7 @@ Either way you get a Start menu entry and, if you want them, a desktop shortcut 
 
 Or, without installing, unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
 
-The version comes from `version:` in `pubspec.yaml`. Both packaging scripts set the build number to the commits since the last `v*` tag, so the title bar reads `Sprig 0.1.0` for a release and `Sprig 0.1.0+3` three commits after it.
+Both packaging scripts take the version from the last `v*` tag, and the build number from the commits since it, so the title bar reads `Sprig 0.1.0` for a release and `Sprig 0.1.0+3` three commits after it. `version:` in `pubspec.yaml` is used only when there is no tag yet.
 
 ## Releasing from Sprig
 

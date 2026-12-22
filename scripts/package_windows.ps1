@@ -57,20 +57,24 @@ if (-not $iscc) {
     Write-Warning $missing
 }
 
-$version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
+# The version is the last v* release tag's, so a build can't carry an older number than its
+# release; pubspec.yaml's is used only when there is no tag yet.
+# Build number = commits since that tag (0 on the tag itself), so builds between releases are
+# told apart in the title bar and file version.
+# --always prints just a hash (no error) when there is no tag yet.
+$describe = git describe --tags --long --match 'v[0-9]*' --always
+$version = if ($describe -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else {
+    (Select-String -Path pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
+}
+$build = if ($describe -match '-(\d+)-g[0-9a-f]+$') { $Matches[1] } else { git rev-list --count HEAD }
+Write-Host "Version $version, build number $build ($describe)"
+
 $name = "sprig-$version-windows-x64"
 $out = Join-Path 'dist' $name
 $zip = Join-Path 'dist' "$name.zip"
 $setup = Join-Path 'dist' "$name-setup.exe"
 
-# Build number = commits since the last v* release tag (0 on the tag itself), so
-# builds between releases are told apart in the title bar and file version.
-# --always prints just a hash (no error) when there is no tag yet.
-$describe = git describe --tags --long --match 'v[0-9]*' --always
-$build = if ($describe -match '-(\d+)-g[0-9a-f]+$') { $Matches[1] } else { git rev-list --count HEAD }
-Write-Host "Build number $build ($describe)"
-
-& $flutterBat build windows --release --build-number $build --suppress-analytics
+& $flutterBat build windows --release --build-name $version --build-number $build --suppress-analytics
 if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
