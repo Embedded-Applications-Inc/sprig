@@ -8,7 +8,10 @@ import '../repo_controller.dart';
 /// picker, and "View"/"Walk behavior" menus in one place.
 class BranchViewButton extends StatelessWidget {
   final RepoController c;
-  const BranchViewButton({super.key, required this.c});
+
+  /// The most room the label gets; 0 leaves only the icon.
+  final double labelWidth;
+  const BranchViewButton({super.key, required this.c, this.labelWidth = 160});
 
   @override
   Widget build(BuildContext context) {
@@ -104,11 +107,13 @@ class BranchViewButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 17),
-              const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 160),
-                child: Text(c.scopeLabel, overflow: TextOverflow.ellipsis),
-              ),
+              if (labelWidth > 0) ...[
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: labelWidth),
+                  child: Text(c.scopeLabel, overflow: TextOverflow.ellipsis),
+                ),
+              ],
               if (walkActive) ...[
                 const SizedBox(width: 6),
                 Tooltip(

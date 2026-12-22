@@ -10,6 +10,7 @@ import 'graph/lanes.dart';
 import 'release/config.dart';
 import 'secrets.dart';
 import 'tickets/config.dart';
+import 'tickets/filter.dart';
 import 'tickets/jira.dart';
 import 'tickets/local_store.dart';
 import 'tickets/models.dart';
@@ -73,6 +74,9 @@ class RepoController extends ChangeNotifier {
 
   /// True while the main area shows the tickets instead of the log.
   bool showTickets = false;
+
+  /// What the Tickets view lists. Read it through [TicketFilter.validFor]: its sprint may be gone.
+  TicketFilter ticketFilter = const TicketFilter();
 
   /// The selected ticket's [Ticket.key].
   String? selectedTicketKey;
@@ -725,6 +729,20 @@ class RepoController extends ChangeNotifier {
       }
     }
   }
+
+  /// [refresh] that also asks a tracker again, however recently it was asked.
+  Future<void> refreshTickets() async {
+    await refresh();
+    if (!ticketStore.isLocal && !ticketsLoading) await reloadTickets();
+  }
+
+  void setTicketFilter(TicketFilter f) {
+    ticketFilter = f;
+    _notify();
+  }
+
+  /// The tickets the list shows, in its order.
+  List<Ticket> get shownTickets => ticketFilter.validFor(TicketFilter.sprintsOf(tickets)).apply(tickets, me: ticketUser);
 
   /// Saves [config] as the repository's `.tickets.json` and switches to it.
   Future<void> setTicketsConfig(TicketsConfig config) async {
