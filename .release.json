@@ -1,6 +1,6 @@
 {
   "build": {
-    "windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\package_windows.ps1",
+    "windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\package_windows.ps1 -RequireInstaller",
     "linux": "bash scripts/package_linux.sh"
   },
   "releaseBranches": [
@@ -12,6 +12,12 @@
     "pattern": "^version:\\s*([^+\\s]+)"
   },
   "artifacts": [
+    {
+      "source": "dist/sprig-*-windows-x64-setup.exe",
+      "suffix": "windows-x64-setup",
+      "platform": "windows",
+      "description": "Windows x64 installer, for the current user (no admin rights)"
+    },
     {
       "source": "dist/sprig-*-windows-x64.zip",
       "suffix": "windows-x64",
@@ -47,12 +53,13 @@
   ],
   "instructions": [
     "Flutter 3.38+ and Visual Studio 2022 with 'Desktop development with C++' are installed (Windows); the build script finds Flutter even when it isn't on PATH.",
+    "Inno Setup 6.3+ is installed (Windows), for the installer: winget install JRSoftware.InnoSetup",
     "The version comes from 'version:' in pubspec.yaml, not from the tag. The Version step offers to update and commit it.",
     "flutter pub get rewrites pubspec.lock; restore it with git checkout after the build.",
     "Each platform's package is built on that platform: run the release on Linux too for the Linux tarball."
   ],
   "notesInstructions": [
     "Readers are people installing Sprig on Windows and Linux: describe what changed in the app, not in the code.",
-    "End the notes with an '## Install' section. Linux: close Sprig, extract the linux-x64 tarball (give its deployed file name) with tar xzf, then run sprig-<version>-linux-x64/install.sh (the folder inside the tarball); it installs for the current user without sudo into ~/.local/opt/sprig, adds a sprig launcher in ~/.local/bin and an applications-menu entry, keeps settings, and uninstall.sh removes it. Windows: unzip anywhere and run sprig.exe (optionally with a repo path); Git for Windows must be installed."
+    "End the notes with an '## Install' section. Linux: close Sprig, extract the linux-x64 tarball (give its deployed file name) with tar xzf, then run sprig-<version>-linux-x64/install.sh (the folder inside the tarball); it installs for the current user without sudo into ~/.local/opt/sprig, adds a sprig launcher in ~/.local/bin and an applications-menu entry, keeps settings, and uninstall.sh removes it. Windows: run the windows-x64-setup.exe installer (give its deployed file name); it installs for the current user without admin rights, adds a Start menu entry and optionally the sprig command to PATH, updates an earlier install in place keeping settings, and is removed from Settings > Apps. It isn't signed, so SmartScreen may warn: choose More info, then Run anyway. Or unzip the windows-x64 zip anywhere and run sprig.exe (optionally with a repo path). Either way Git for Windows must be installed."
   ]
 }
