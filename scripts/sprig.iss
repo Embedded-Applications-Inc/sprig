@@ -76,7 +76,10 @@ Name: "{autoprograms}\Sprig"; Filename: "{app}\sprig.exe"; Comment: "Browse git 
 Name: "{autodesktop}\Sprig"; Filename: "{app}\sprig.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\sprig.exe"; Description: "{cm:LaunchProgram,Sprig}"; Flags: nowait postinstall skipifsilent
+; Started through Explorer, as a program that Setup starts itself inherits its RedirectionGuard.
+; That stops Sprig and the builds it runs from following links made without admin rights, such as
+; Flutter's plugin links.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\sprig.exe"""; Description: "{cm:LaunchProgram,Sprig}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 { Key that holds the PATH to change. It is under HKA: HKLM when installing for all users, else HKCU. }
