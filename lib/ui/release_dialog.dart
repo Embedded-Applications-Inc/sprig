@@ -76,6 +76,9 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
 
   final _tag = TextEditingController();
   final _notes = TextEditingController();
+
+  /// The title the notes were last given, which tells a drafted heading from one written by hand.
+  String _notesTitle = '';
   final _selected = <String>{};
   final _ticked = <int>{}; // instructions ticked off in the checks step
   bool _tagMadeHere = false;
@@ -201,6 +204,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
           _tag.text = f.headTag ?? runner.suggestVersion(f).toString();
           _selected.addAll(f.commits.where((c) => c.userFacing).map((c) => c.hash));
           _notes.text = _grouped();
+          _notesTitle = _title;
           if (f.headTag != null) _done.add(ReleaseStep.tag);
         }
         _remote ??= f.upstream?.split('/').first ?? (f.remotes.contains('origin') ? 'origin' : f.remotes.firstOrNull);
@@ -227,6 +231,14 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
   List<ReleaseCommit> get _chosen => [...?_facts?.commits.where((c) => _selected.contains(c.hash))];
 
   String _grouped() => groupedNotes(_title, _chosen, date: _today());
+
+  /// Puts the chosen version in the notes' heading, unless the heading was written by hand.
+  void _syncNotesTitle() {
+    if (_title == _notesTitle) return;
+    final drafted = '# $_notesTitle\n';
+    if (_notes.text.startsWith(drafted)) _notes.text = _notes.text.replaceFirst(drafted, '# $_title\n');
+    _notesTitle = _title;
+  }
 
   /// A problem with the tag name typed in the version step, or null.
   String? get _tagProblem {
@@ -260,6 +272,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
 
   void _go(ReleaseStep s) {
     setState(() {
+      _syncNotesTitle();
       _step = s;
       _error = null;
       if (!_reachable(s)) _reached = s;

@@ -589,6 +589,55 @@ void main() {
       });
     });
 
+    testWidgets('the notes heading follows the chosen version until it is edited', (tester) async {
+      await tester.runAsync(() async {
+        final repo = await released(config: {});
+        tester.view.physicalSize = const Size(2400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({
+          'open': [repo.path],
+          'active': 0,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        await tester.pumpWidget(SprigApp(prefs: prefs));
+        final rocket = find.byIcon(Icons.rocket_launch_outlined);
+        await waitFor(tester, () => rocket.evaluate().isNotEmpty);
+        await click(tester, find.ancestor(of: rocket, matching: find.byType(TextButton)));
+        await waitFor(tester, () => find.text('Before you release').evaluate().isNotEmpty);
+
+        TextEditingController notes() => tester.widget<TextField>(find.byWidgetPredicate((w) => w is TextField && w.expands)).controller!;
+        String heading() => notes().text.split('\n').first;
+
+        // The suggestion is the next minor version; a patch is chosen instead.
+        await click(tester, find.text('Next: version'));
+        expect(find.widgetWithText(TextField, 'v0.2.0'), findsOneWidget);
+        await click(tester, find.text('Patch  v0.1.1'));
+        await click(tester, find.text('Next: release notes'));
+        expect(heading(), endsWith(' 0.1.1'));
+
+        // Edits below the heading are kept when the version changes again.
+        notes().text = '${notes().text}\nWritten by hand\n';
+        await click(tester, find.text('Version'));
+        await click(tester, find.text('Major  v1.0.0'));
+        await click(tester, find.text('Next: release notes'));
+        expect(heading(), endsWith(' 1.0.0'));
+        expect(notes().text, contains('Written by hand'));
+
+        // A heading written by hand is left alone.
+        notes().text = '# Spring cleaning\n';
+        await click(tester, find.text('Version'));
+        await click(tester, find.text('Patch  v0.1.1'));
+        await click(tester, find.text('Next: release notes'));
+        expect(heading(), '# Spring cleaning');
+
+        await click(tester, find.byTooltip('Close').last);
+        await waitFor(tester, () => find.text('Release notes').evaluate().isEmpty);
+        await tester.pumpWidget(const SizedBox());
+        await settle(tester, rounds: 40);
+      });
+    });
+
     testWidgets('an incremental build is built, numbered and deployed without a tag', (tester) async {
       await tester.runAsync(() async {
         final repo = await released(
