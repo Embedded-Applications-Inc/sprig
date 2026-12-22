@@ -84,7 +84,12 @@ Flutter doesn't have to be on `PATH`: the script also looks in `FLUTTER_ROOT` an
 
 `build.cmd` also deploys the unzipped app to `_deploy\sprig`, replacing the copy there (close Sprig if it is running from that folder). Run `scripts\package_windows.ps1 -DeployTo <folder>` to deploy somewhere else, or without `-DeployTo` to only build the zip.
 
-Run `sprig-<version>-windows-x64-setup.exe` to install Sprig for the current user, without admin rights: the app goes in `%LOCALAPPDATA%\Programs\Sprig`, with a Start menu entry and, if you want them, a desktop shortcut and the `sprig` command on your `PATH`. Running a newer installer updates it in place, and **Settings > Apps** removes it; your settings are kept either way. The installer isn't signed, so SmartScreen may warn about it: choose **More info**, then **Run anyway**.
+Run `sprig-<version>-windows-x64-setup.exe` to install Sprig. It asks who to install for:
+
+- **Install for me only** (recommended): the app goes in `%LOCALAPPDATA%\Programs\Sprig`, without admin rights.
+- **Install for all users**: the app goes in `C:\Program Files\Sprig`, which needs admin rights.
+
+Either way you get a Start menu entry and, if you want them, a desktop shortcut and the `sprig` command on `PATH`. Running a newer installer updates Sprig in place without asking again; to switch between the two, uninstall it first. For a silent install to Program Files, run the installer with `/VERYSILENT /ALLUSERS` from an elevated prompt. **Settings > Apps** removes it; your settings are kept either way. The installer isn't signed, so SmartScreen may warn about it: choose **More info**, then **Run anyway**.
 
 Or, without installing, unzip the archive anywhere and run `sprig.exe`. The Visual C++ runtime DLLs are bundled. Git for Windows must be installed on the PC that runs Sprig.
 

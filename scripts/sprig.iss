@@ -6,17 +6,24 @@
 ;   OutputName   its file name, without .exe
 ; Needs Inno Setup 6.3 or later.
 ;
-; Like install.sh on Linux, it installs for the current user without admin rights:
-;   %LOCALAPPDATA%\Programs\Sprig   the app
-;   Start menu entry, and optionally a desktop shortcut and a PATH entry for the sprig command
+; It first asks who to install for, which sets where the app goes:
+;   only me     %LOCALAPPDATA%\Programs\Sprig, without admin rights (like install.sh on Linux)
+;   all users   C:\Program Files\Sprig, with admin rights
+; Either way it adds a Start menu entry, and optionally a desktop shortcut and a PATH entry for
+; the sprig command, for that user or for all users.
+; Silent installs are for the current user unless given /ALLUSERS.
 
 #ifndef AppVersion
   #error Run scripts\package_windows.ps1, which passes the version and folders
 #endif
 
-; Registry key that holds the user's PATH. Another key can be given to test the PATH code.
-#ifndef EnvKey
-  #define EnvKey "Environment"
+; Registry keys that hold the user's PATH (in HKCU) and the PC's (in HKLM). Other keys can be
+; given to test the PATH code.
+#ifndef UserEnvKey
+  #define UserEnvKey "Environment"
+#endif
+#ifndef MachineEnvKey
+  #define MachineEnvKey "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 #endif
 
 #define FullVersion (Build == "0" ? AppVersion : AppVersion + "+" + Build)
@@ -29,7 +36,11 @@ AppVersion={#FullVersion}
 AppVerName=Sprig {#FullVersion}
 AppPublisher=Embedded Inc
 VersionInfoVersion={#AppVersion}.{#Build}
+; Ask whether to install for the current user (the default) or for all users. An update doesn't
+; ask: it uses the earlier install's choice.
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+; Program Files for all users, %LOCALAPPDATA%\Programs for the current user
 DefaultDirName={autopf}\Sprig
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
@@ -68,8 +79,14 @@ Name: "{autodesktop}\Sprig"; Filename: "{app}\sprig.exe"; Tasks: desktopicon
 Filename: "{app}\sprig.exe"; Description: "{cm:LaunchProgram,Sprig}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-const
-  EnvKey = '{#EnvKey}';
+{ Key that holds the PATH to change. It is under HKA: HKLM when installing for all users, else HKCU. }
+function EnvKey: String;
+begin
+  if IsAdminInstallMode then
+    Result := '{#MachineEnvKey}'
+  else
+    Result := '{#UserEnvKey}';
+end;
 
 { Path without the entries that are Dir; the other entries stay as they were. Found tells whether there were any. }
 function WithoutDir(Path, Dir: String; var Found: Boolean): String;
@@ -102,9 +119,9 @@ var
   Found: Boolean;
 begin
   Dir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
-  if not RegQueryStringValue(HKCU, EnvKey, 'Path', Old) then begin
+  if not RegQueryStringValue(HKA, EnvKey, 'Path', Old) then begin
     { There, but unreadable: leave it alone rather than overwrite it. }
-    if RegValueExists(HKCU, EnvKey, 'Path') then begin
+    if RegValueExists(HKA, EnvKey, 'Path') then begin
       Log('PATH is not a string value; not changed');
       exit;
     end;
@@ -117,7 +134,7 @@ begin
     if (New <> '') and (New[Length(New)] <> ';') then New := New + ';';
     New := New + Dir;
   end;
-  if not RegWriteExpandStringValue(HKCU, EnvKey, 'Path', New) then Log('Could not write PATH');
+  if not RegWriteExpandStringValue(HKA, EnvKey, 'Path', New) then Log('Could not write PATH');
 end;
 
 function GitInstalled: Boolean;

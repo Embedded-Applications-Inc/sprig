@@ -16,7 +16,7 @@
       "source": "dist/sprig-*-windows-x64-setup.exe",
       "suffix": "windows-x64-setup",
       "platform": "windows",
-      "description": "Windows x64 installer, for the current user (no admin rights)"
+      "description": "Windows x64 installer, for the current user (no admin rights) or for all users (Program Files)"
     },
     {
       "source": "dist/sprig-*-windows-x64.zip",
@@ -60,6 +60,6 @@
   ],
   "notesInstructions": [
     "Readers are people installing Sprig on Windows and Linux: describe what changed in the app, not in the code.",
-    "End the notes with an '## Install' section. Linux: close Sprig, extract the linux-x64 tarball (give its deployed file name) with tar xzf, then run sprig-<version>-linux-x64/install.sh (the folder inside the tarball); it installs for the current user without sudo into ~/.local/opt/sprig, adds a sprig launcher in ~/.local/bin and an applications-menu entry, keeps settings, and uninstall.sh removes it. Windows: run the windows-x64-setup.exe installer (give its deployed file name); it installs for the current user without admin rights, adds a Start menu entry and optionally the sprig command to PATH, updates an earlier install in place keeping settings, and is removed from Settings > Apps. It isn't signed, so SmartScreen may warn: choose More info, then Run anyway. Or unzip the windows-x64 zip anywhere and run sprig.exe (optionally with a repo path). Either way Git for Windows must be installed."
+    "End the notes with an '## Install' section. Linux: close Sprig, extract the linux-x64 tarball (give its deployed file name) with tar xzf, then run sprig-<version>-linux-x64/install.sh (the folder inside the tarball); it installs for the current user without sudo into ~/.local/opt/sprig, adds a sprig launcher in ~/.local/bin and an applications-menu entry, keeps settings, and uninstall.sh removes it. Windows: run the windows-x64-setup.exe installer (give its deployed file name); it asks whether to install for the current user (no admin rights) or for all users (C:\\Program Files\\Sprig, needs admin rights), adds a Start menu entry and optionally the sprig command to PATH, updates an earlier install in place keeping settings, and is removed from Settings > Apps. It isn't signed, so SmartScreen may warn: choose More info, then Run anyway. Or unzip the windows-x64 zip anywhere and run sprig.exe (optionally with a repo path). Either way Git for Windows must be installed."
   ]
 }
