@@ -25,6 +25,23 @@ class GitRef {
   });
 }
 
+/// Orders tag names by version, oldest first: v1.9, v1.10-rc1, v1.10. Runs of digits compare
+/// as numbers and a pre-release comes before its release; other names compare as text.
+int compareTagNames(String a, String b) {
+  final prerelease = RegExp(r'^[-._]?(alpha|beta|rc|pre|dev)', caseSensitive: false);
+  final chunk = RegExp(r'\d+|\D+');
+  final x = chunk.allMatches(a).map((m) => m[0]!).toList();
+  final y = chunk.allMatches(b).map((m) => m[0]!).toList();
+  for (var i = 0; i < x.length && i < y.length; i++) {
+    final m = BigInt.tryParse(x[i]), n = BigInt.tryParse(y[i]);
+    final d = m != null && n != null ? m.compareTo(n) : x[i].compareTo(y[i]);
+    if (d != 0) return d;
+  }
+  if (x.length > y.length) return prerelease.hasMatch(x[y.length]) ? -1 : 1;
+  if (x.length < y.length) return prerelease.hasMatch(y[x.length]) ? 1 : -1;
+  return a.compareTo(b);
+}
+
 class Commit {
   final String hash;
   final List<String> parents;

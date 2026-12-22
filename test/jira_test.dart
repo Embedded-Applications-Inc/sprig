@@ -902,13 +902,13 @@ void main() {
         expect(find.text('Tickets: support Jira'), findsWidgets);
         expect(find.text('In the sprint'), findsWidgets);
 
-        await tester.tap(find.text('All sprints'));
+        // The left panel lists the sprints, with the finished ones folded away.
+        expect(find.text('Not in a sprint'), findsOneWidget);
+        await tester.tap(find.text('FINISHED SPRINTS'));
         await settle(3);
         expect(find.text('Sprint 1'), findsOneWidget);
-        expect(find.text('Not in a sprint'), findsOneWidget);
-        await tester.tap(find.text('Running sprint'));
+        await tester.tap(find.textContaining('Running sprint'));
         await settle(3);
-        expect(find.text('Running sprint'), findsOneWidget);
         expect(find.text('In the sprint'), findsWidgets);
         expect(find.text('Tickets: support Jira'), findsNothing);
         expect(find.text('Blame view loses its scroll position'), findsNothing);
@@ -986,7 +986,7 @@ void main() {
         await waitFor(() => c.ticketsById['SPRIG-2']!.statusLabel == 'In Review');
         expect(c.ticketsById['SPRIG-2']!.status, TicketStatus.inProgress);
 
-        // The tracker settings open from the line above the list.
+        // The tracker settings open from the left panel's Tracker section.
         final ctx = tester.element(find.byType(RepoPage));
         RepoActions(ctx, c).trackerSettings();
         await settle();

@@ -14,109 +14,10 @@ import 'split.dart';
 import 'theme.dart';
 import 'ticket_chip.dart';
 
-enum _Scope {
-  open('Open'),
-  mine('Mine'),
-  all('All');
-
-  final String label;
-  const _Scope(this.label);
-}
-
 /// The repository's tickets: a list on the left, the selected ticket on the right.
-class TicketsView extends StatefulWidget {
+class TicketsView extends StatelessWidget {
   final RepoController c;
   const TicketsView({super.key, required this.c});
-
-  @override
-  State<TicketsView> createState() => _TicketsViewState();
-}
-
-class _TicketsViewState extends State<TicketsView> {
-  final _filter = TextEditingController();
-  _Scope _scope = _Scope.open;
-
-  /// Which sprint's tickets to show: null for all, [_runningSprint], [_noSprint], or a sprint's id.
-  String? _sprint;
-  static const _runningSprint = '\u0000running';
-  static const _noSprint = '\u0000none';
-
-  /// The sprints the loaded tickets are or were in: the running one first, then planned ones, then finished ones, newest first.
-  List<TicketSprint> get _sprints {
-    final byId = <String, TicketSprint>{};
-    for (final t in c.tickets) {
-      for (final s in t.sprints) {
-        byId[s.id] = s;
-      }
-    }
-    int rank(TicketSprint s) => s.isActive ? 0 : (s.state == 'future' ? 1 : 2);
-    return byId.values.toList()
-      ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : (int.tryParse(b.id) ?? 0).compareTo(int.tryParse(a.id) ?? 0));
-  }
-
-  /// [_sprint], or null when it names a sprint the tickets no longer have (after a reload, or another tracker).
-  String? _sprintChoice(List<TicketSprint> sprints) => switch (_sprint) {
-    null => null,
-    _runningSprint => sprints.any((s) => s.isActive) ? _runningSprint : null,
-    _noSprint => sprints.isEmpty ? null : _noSprint,
-    final id => sprints.any((s) => s.id == id) ? id : null,
-  };
-
-  bool _inSprint(Ticket t, String? choice) => switch (choice) {
-    null => true,
-    _runningSprint => t.sprints.any((s) => s.isActive),
-    _noSprint => t.sprints.isEmpty,
-    final id => t.sprints.any((s) => s.id == id),
-  };
-
-  void _pickSprint(BuildContext context, List<TicketSprint> sprints, String? choice) {
-    final box = context.findRenderObject() as RenderBox;
-    MenuAction item(String label, String? value, {String? detail}) => MenuAction(
-      label,
-      icon: choice == value ? Icons.check : null,
-      iconColor: choice == value ? null : Colors.transparent,
-      detail: detail,
-      onTap: () => setState(() => _sprint = value),
-    );
-    final running = sprints.where((s) => s.isActive).toList();
-    showActionMenu(context, box.localToGlobal(Offset(0, box.size.height)), [
-      item('All sprints', null),
-      if (running.isNotEmpty) item('Running sprint', _runningSprint, detail: running.map((s) => s.name).join(', ')),
-      const MenuAction.divider(),
-      for (final s in sprints)
-        item(s.name, s.id, detail: s.state.isEmpty ? null : (s.isActive ? 'running' : (s.state == 'future' ? 'planned' : 'finished'))),
-      const MenuAction.divider(),
-      item('Not in a sprint', _noSprint),
-    ]);
-  }
-
-  RepoController get c => widget.c;
-
-  @override
-  void dispose() {
-    _filter.dispose();
-    super.dispose();
-  }
-
-  /// The tickets the list shows: in progress first, then open, then done, newest first in each.
-  List<Ticket> _shownFor(String? sprint) {
-    final q = _filter.text.trim().toLowerCase();
-    final me = c.ticketUser.toLowerCase();
-    bool has(String s) => s.toLowerCase().contains(q);
-    final list = c.tickets.where((t) {
-      if (_scope != _Scope.all && !t.isOpen) return false;
-      if (_scope == _Scope.mine && t.assignee.toLowerCase() != me) return false;
-      if (!_inSprint(t, sprint)) return false;
-      return q.isEmpty || has(t.id) || has(t.title) || has(t.assignee) || has(t.type) || t.labels.any(has) || has(t.body);
-    }).toList();
-    int rank(Ticket t) => switch (t.status) {
-      TicketStatus.inProgress => 0,
-      TicketStatus.open => 1,
-      TicketStatus.done => 2,
-    };
-    list.sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : b.number.compareTo(a.number));
-    return list;
-  }
 
   List<MenuAction> _menu(RepoActions a, Ticket t) => [
     if (t.isOpen) MenuAction(c.branchesFor(t).isEmpty ? 'Start work…' : 'Switch to its branch', icon: Icons.play_arrow, onTap: () => a.startWork(t)),
@@ -155,9 +56,7 @@ class _TicketsViewState extends State<TicketsView> {
       return _Empty(onNew: actions.newTicket, onTracker: actions.trackerSettings);
     }
 
-    final sprints = _sprints;
-    final sprint = _sprintChoice(sprints);
-    final shown = _shownFor(sprint);
+    final shown = c.shownTickets;
     final selected = c.selectedTicket ?? shown.firstOrNull;
     final changed = {for (final f in changes) f.path: f};
     // Wide enough for the longest id shown: "T-12" or "SPRIG-1234".
@@ -165,66 +64,6 @@ class _TicketsViewState extends State<TicketsView> {
 
     final list = Column(
       children: [
-        LayoutBuilder(
-          builder: (context, box) => Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _filter,
-                    onChanged: (_) => setState(() {}),
-                    style: const TextStyle(fontSize: 13),
-                    decoration: const InputDecoration(
-                      hintText: 'Filter tickets',
-                      prefixIcon: Icon(Icons.search, size: 18),
-                      prefixIconConstraints: BoxConstraints(minWidth: 34),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SegmentedButton<_Scope>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(visualDensity: VisualDensity(horizontal: -3, vertical: -3)),
-                  segments: [
-                    for (final s in _Scope.values)
-                      ButtonSegment(
-                        value: s,
-                        label: Text(s.label, style: const TextStyle(fontSize: 12.5)),
-                        tooltip: switch (s) {
-                          _Scope.open => 'Tickets that are open or in progress',
-                          _Scope.mine => 'Open tickets assigned to ${c.ticketUser.isEmpty ? 'you' : c.ticketUser}',
-                          _Scope.all => 'Every ticket, done ones included',
-                        },
-                      ),
-                  ],
-                  selected: {_scope},
-                  onSelectionChanged: (s) => setState(() => _scope = s.first),
-                ),
-                const SizedBox(width: 8),
-                if (box.maxWidth < 470)
-                  IconButton.filledTonal(tooltip: 'New ticket', onPressed: actions.newTicket, icon: const Icon(Icons.add, size: 20))
-                else
-                  FilledButton.tonalIcon(onPressed: actions.newTicket, icon: const Icon(Icons.add, size: 18), label: const Text('New ticket')),
-              ],
-            ),
-          ),
-        ),
-        _TrackerLine(
-          c: c,
-          onSettings: actions.trackerSettings,
-          // Only for a tracker whose tickets are in sprints.
-          sprintLabel: sprints.isEmpty
-              ? null
-              : switch (sprint) {
-                  null => 'All sprints',
-                  _runningSprint => 'Running sprint',
-                  _noSprint => 'Not in a sprint',
-                  final id => sprints.firstWhere((s) => s.id == id).name,
-                },
-          sprintFiltered: sprint != null,
-          onSprint: (context) => _pickSprint(context, sprints, sprint),
-        ),
         if (c.ticketsLoading) const LinearProgressIndicator(minHeight: 2),
         if (c.ticketsError != null)
           _Banner(
@@ -247,7 +86,6 @@ class _TicketsViewState extends State<TicketsView> {
             tooltip: 'Commit the changes in ${LocalTicketStore.folder}/ and nothing else',
             onAction: actions.commitTickets,
           ),
-        const Divider(),
         Expanded(
           child: shown.isEmpty
               ? Center(
@@ -282,7 +120,7 @@ class _TicketsViewState extends State<TicketsView> {
     return SplitPane(
       axis: Axis.horizontal,
       initial: 0.42,
-      minFirst: 320,
+      minFirst: 260,
       minSecond: 380,
       first: list,
       second: selected == null
@@ -328,83 +166,6 @@ class _Empty extends StatelessWidget {
             TextButton(onPressed: onTracker, child: const Text('Use Jira instead…')),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Says which tracker the tickets are in, with its settings and, for a tracker on the network, a reload.
-class _TrackerLine extends StatelessWidget {
-  final RepoController c;
-  final VoidCallback onSettings;
-
-  /// What the sprint filter shows; null hides it.
-  final String? sprintLabel;
-  final bool sprintFiltered;
-  final void Function(BuildContext context)? onSprint;
-  const _TrackerLine({required this.c, required this.onSettings, this.sprintLabel, this.sprintFiltered = false, this.onSprint});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final store = c.ticketStore;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 4, 2),
-      child: Row(
-        children: [
-          Icon(store.isLocal ? Icons.folder_outlined : Icons.cloud_outlined, size: 15, color: scheme.outline),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              '${store.label} · ${store.place}',
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: scheme.outline),
-            ),
-          ),
-          if (sprintLabel != null)
-            Builder(
-              builder: (context) => Tooltip(
-                message: 'Show the tickets of one sprint',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => onSprint?.call(context),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(7, 3, 2, 3),
-                    decoration: BoxDecoration(
-                      color: sprintFiltered ? scheme.primaryContainer.withValues(alpha: 0.7) : null,
-                      border: Border.all(color: sprintFiltered ? scheme.primary.withValues(alpha: 0.6) : scheme.outlineVariant),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.directions_run, size: 13, color: sprintFiltered ? scheme.primary : scheme.outline),
-                        const SizedBox(width: 4),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 150),
-                          child: Text(sprintLabel!, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                        ),
-                        Icon(Icons.arrow_drop_down, size: 16, color: scheme.outline),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (!store.isLocal)
-            IconButton(
-              tooltip: 'Fetch the tickets again',
-              visualDensity: VisualDensity.compact,
-              onPressed: c.ticketsLoading ? null : c.reloadTickets,
-              icon: const Icon(Icons.refresh, size: 17),
-            ),
-          IconButton(
-            tooltip: 'Ticket tracker…',
-            visualDensity: VisualDensity.compact,
-            onPressed: onSettings,
-            icon: const Icon(Icons.settings_outlined, size: 17),
-          ),
-        ],
       ),
     );
   }
@@ -674,9 +435,20 @@ class _TicketDetailState extends State<_TicketDetail> {
                 ),
               ),
               const SizedBox(width: 10),
-              Text(t.id, style: monoStyle.copyWith(fontSize: 13, color: scheme.outline)),
-              if (t.type.toLowerCase() != 'task') ...[const SizedBox(width: 8), _TypeBadge(t.type)],
-              const Spacer(),
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        t.id,
+                        overflow: TextOverflow.ellipsis,
+                        style: monoStyle.copyWith(fontSize: 13, color: scheme.outline),
+                      ),
+                    ),
+                    if (t.type.toLowerCase() != 'task') ...[const SizedBox(width: 8), _TypeBadge(t.type)],
+                  ],
+                ),
+              ),
               if (t.isOpen)
                 Tooltip(
                   message: onBranch
