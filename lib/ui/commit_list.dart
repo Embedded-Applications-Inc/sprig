@@ -406,7 +406,7 @@ class _CommitRowState extends State<_CommitRow> {
       if (r.kind == RefKind.localBranch) {
         final twin = refs.where((x) => x.kind == RefKind.remoteBranch && x.name == (r.upstream ?? 'origin/${r.name}')).firstOrNull;
         if (twin != null) consumed.add(twin.name);
-        out.add(RefBadge(ref: r, synced: twin != null, onMenu: (p) => showActionMenu(context, p, refMenu(widget.actions, widget.c, r))));
+        out.add(RefBadge(ref: r, syncedWith: twin?.name, onMenu: (p) => showActionMenu(context, p, refMenu(widget.actions, widget.c, r))));
       }
     }
     for (final r in refs) {
@@ -419,11 +419,13 @@ class _CommitRowState extends State<_CommitRow> {
 
 class RefBadge extends StatelessWidget {
   final GitRef? ref;
-  final bool synced;
+
+  /// The remote branch at the same commit, "origin/main", which adds the cloud icon; null for none.
+  final String? syncedWith;
   final void Function(Offset)? onMenu;
   final bool _detached;
-  const RefBadge({super.key, required GitRef this.ref, this.synced = false, this.onMenu}) : _detached = false;
-  const RefBadge.detached({super.key}) : ref = null, synced = false, onMenu = null, _detached = true;
+  const RefBadge({super.key, required GitRef this.ref, this.syncedWith, this.onMenu}) : _detached = false;
+  const RefBadge.detached({super.key}) : ref = null, syncedWith = null, onMenu = null, _detached = true;
 
   @override
   Widget build(BuildContext context) {
@@ -482,7 +484,7 @@ class RefBadge extends StatelessWidget {
               ),
             ),
           ),
-          if (synced) ...[const SizedBox(width: 4), Icon(Icons.cloud_done_outlined, size: 12, color: color)],
+          if (syncedWith != null) ...[const SizedBox(width: 4), Icon(Icons.cloud_done_outlined, size: 12, color: color)],
           if (!_detached && ref!.ahead > 0) _count('↑${ref!.ahead}', color),
           if (!_detached && ref!.behind > 0) _count('↓${ref!.behind}', color),
         ],
@@ -490,7 +492,7 @@ class RefBadge extends StatelessWidget {
     );
     if (onMenu == null) return badge;
     return Tooltip(
-      message: _detached ? '' : ref!.fullName,
+      message: [if (!_detached) ref!.fullName, if (syncedWith != null) 'In sync with $syncedWith, as of the last fetch'].join('\n'),
       child: GestureDetector(onSecondaryTapUp: (d) => onMenu!(d.globalPosition), child: badge),
     );
   }
