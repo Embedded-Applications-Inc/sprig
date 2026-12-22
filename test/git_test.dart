@@ -110,6 +110,8 @@ void main() {
       await git(['config', 'user.name', 'Tester']);
       await git(['config', 'user.email', 't@example.com']);
       await git(['config', 'commit.gpgsign', 'false']);
+      // Git for Windows turns this on by default, which would check files out with \r\n.
+      await git(['config', 'core.autocrlf', 'false']);
     });
 
     tearDown(() => dir.delete(recursive: true));
@@ -125,7 +127,10 @@ void main() {
       final bare = '${dir.path}/nocommit';
       final r2 = await GitRepository.init(bare);
       expect(await r2.log(), isEmpty);
-      expect(await GitRepository.findRoot(bare), bare);
+      // Compared as folders: on Windows git writes the path with / and without 8.3 short names.
+      final root = await GitRepository.findRoot(bare);
+      expect(root, isNotNull);
+      expect(await FileSystemEntity.identical(root!, bare), isTrue, reason: '$root is not $bare');
     });
 
     test('empty repo has no commits', () async {
