@@ -399,6 +399,7 @@ void main() {
     late HttpServer server;
     late Map<String, String> headers;
     late Map<String, dynamic> body;
+    late String request;
     late int status;
     late Object reply;
 
@@ -412,7 +413,9 @@ void main() {
         headers = {
           for (final h in ['x-api-key', 'authorization', 'anthropic-version', 'anthropic-beta']) h: req.headers.value(h) ?? '',
         };
-        body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+        request = '${req.method} ${req.uri}';
+        final sent = await utf8.decoder.bind(req).join();
+        body = sent.isEmpty ? {} : jsonDecode(sent) as Map<String, dynamic>;
         req.response
           ..statusCode = status
           ..headers.contentType = ContentType.json
@@ -488,6 +491,71 @@ void main() {
         writer(apiKey: 'k').write(system: '', prompt: ''),
         throwsA(isA<NotesWriterException>().having((e) => e.message, 'message', 'Claude returned 401: invalid x-api-key')),
       );
+    });
+
+    test('lists the models that take an effort level', () async {
+      Map<String, Object?> model(String id, String name, {bool? effort}) => {
+        'type': 'model',
+        'id': id,
+        'display_name': name,
+        'capabilities': effort == null
+            ? null
+            : {
+                'effort': {
+                  'supported': effort,
+                  'medium': {'supported': effort},
+                },
+              },
+      };
+      reply = {
+        'data': [
+          model('claude-opus-5-6', 'Claude Opus 5.6', effort: true),
+          model('claude-haiku-4-5-20251001', 'Claude Haiku 4.5', effort: false),
+          model('claude-next', 'Claude Next'),
+        ],
+        'has_more': false,
+      };
+      expect(await writer(apiKey: 'sk-test').models(), [
+        (id: 'claude-opus-5-6', name: 'Claude Opus 5.6'),
+        (id: 'claude-next', name: 'Claude Next'),
+      ]);
+      expect(request, 'GET /v1/models?limit=1000');
+      expect((headers['x-api-key'], headers['anthropic-version'], headers['anthropic-beta']), ('sk-test', ClaudeNotesWriter.apiVersion, ''));
+      await writer(token: 'tok').models();
+      expect((headers['authorization'], headers['anthropic-beta']), ('Bearer tok', 'oauth-2025-04-20'));
+    });
+
+    test('says why a key fails its test', () async {
+      Matcher says(String text) => throwsA(isA<NotesWriterException>().having((e) => e.message, 'message', contains(text)));
+      status = 401;
+      reply = {
+        'type': 'error',
+        'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'},
+      };
+      await expectLater(writer(apiKey: 'bad').models(), says('invalid x-api-key'));
+      await expectLater(writer(apiKey: 'sk-\u201cquoted\u201d').models(), says('Copy it again'));
+      await expectLater(writer().models(), says('No Claude credential'));
+    });
+
+    test('signs in with ant, and says when it is missing or fails', () async {
+      final d = await Directory.systemTemp.createTemp('sprig_ant');
+      addTearDown(() => d.delete(recursive: true));
+      Future<String> fakeAnt(String name, int exitCode) async {
+        final f = File(p.join(d.path, Platform.isWindows ? '$name.bat' : name));
+        f.writeAsStringSync(
+          Platform.isWindows
+              ? '@echo off\r\necho %*> "%~dp0args.txt"\r\necho timed out waiting>&2\r\nexit /b $exitCode\r\n'
+              : '#!/bin/sh\necho "\$@" > "\$(dirname "\$0")/args.txt"\necho timed out waiting >&2\nexit $exitCode\n',
+        );
+        if (!Platform.isWindows) await Process.run('chmod', ['+x', f.path]);
+        return f.path;
+      }
+
+      Matcher says(String text) => throwsA(isA<NotesWriterException>().having((e) => e.message, 'message', contains(text)));
+      await ClaudeNotesWriter.runAntLogin(command: await fakeAnt('works', 0));
+      expect(File(p.join(d.path, 'args.txt')).readAsStringSync().trim(), 'auth login');
+      await expectLater(ClaudeNotesWriter.runAntLogin(command: await fakeAnt('fails', 1)), says('did not finish: timed out waiting'));
+      await expectLater(ClaudeNotesWriter.runAntLogin(command: p.join(d.path, 'missing')), says("couldn't find"));
     });
 
     test('AI settings round-trip and pick the writer', () async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,16 +17,27 @@ const defaultSidebarMaxRows = 15;
 ///
 /// Returns the new sidebar row limit (rows per section before it scrolls;
 /// 0 = no limit), or null if the dialog was cancelled.
-Future<int?> showSettingsDialog(BuildContext context, {required int sidebarMaxRows, required SharedPreferences prefs, RepoController? repo}) => showDialog<int>(
+///
+/// [writerFor] makes the writer that tests a key and lists its models; tests replace it.
+Future<int?> showSettingsDialog(
+  BuildContext context, {
+  required int sidebarMaxRows,
+  required SharedPreferences prefs,
+  RepoController? repo,
+  NotesWriter? Function(AiSettings) writerFor = _defaultWriter,
+}) => showDialog<int>(
   context: context,
-  builder: (_) => _SettingsDialog(sidebarMaxRows: sidebarMaxRows, prefs: prefs, repo: repo),
+  builder: (_) => _SettingsDialog(sidebarMaxRows: sidebarMaxRows, prefs: prefs, repo: repo, writerFor: writerFor),
 );
+
+NotesWriter? _defaultWriter(AiSettings s) => s.writer();
 
 class _SettingsDialog extends StatefulWidget {
   final int sidebarMaxRows;
   final SharedPreferences prefs;
   final RepoController? repo;
-  const _SettingsDialog({required this.sidebarMaxRows, required this.prefs, this.repo});
+  final NotesWriter? Function(AiSettings) writerFor;
+  const _SettingsDialog({required this.sidebarMaxRows, required this.prefs, required this.writerFor, this.repo});
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -34,21 +47,175 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   late final _rows = TextEditingController(text: '${widget.sidebarMaxRows}');
   late final AiSettings _ai = AiSettings.load(widget.prefs);
   late String _provider = _ai.provider;
-  late final _model = TextEditingController(text: _ai.model);
+  late String _model = _ai.model;
   late final _key = TextEditingController(text: _ai.apiKey);
   bool _showKey = false;
 
+  /// The outcome of testing the key as it is now: its models, or what went wrong.
+  /// Both are null until the test has finished.
+  List<AiModel>? _models;
+  String? _keyError;
+
+  /// Whether [_keyError] only means that no key has been entered yet.
+  bool _needsKey = false;
+  bool _testing = false;
+
+  /// Whether the test is waiting for a sign-in in the browser.
+  bool _signingIn = false;
+
+  /// Counts the tests, so that a reply about an earlier key is ignored.
+  int _testRun = 0;
+  Timer? _testSoon;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_ai.enabled) _testKey();
+  }
+
   @override
   void dispose() {
+    _testSoon?.cancel();
     _rows.dispose();
-    _model.dispose();
     _key.dispose();
     super.dispose();
   }
 
+  AiSettings get _edited => AiSettings(provider: _provider, model: _model, apiKey: _key.text.trim());
+
+  /// Whether the provider or key was changed here and hasn't passed a test.
+  bool get _unproven => _edited.enabled && _models == null && (_provider != _ai.provider || _edited.apiKey != _ai.apiKey);
+
+  void _forgetTest() {
+    _testSoon?.cancel();
+    _testRun++;
+    _testing = false;
+    _signingIn = false;
+    _models = null;
+    _keyError = null;
+    _needsKey = false;
+  }
+
+  void _keyChanged(String _) {
+    setState(_forgetTest);
+    // Wait for a pause, so that typing a key doesn't send every prefix of it.
+    _testSoon = Timer(const Duration(milliseconds: 800), _testKey);
+  }
+
+  void _providerChanged(String? provider) {
+    setState(() {
+      _forgetTest();
+      _provider = provider ?? AiSettings.none;
+    });
+    if (_edited.enabled) _testKey();
+  }
+
+  /// Tests the key by listing the models it can use. With [signIn], having no key
+  /// or other credential starts a sign-in in the browser instead of asking for one.
+  Future<void> _testKey({bool signIn = false}) async {
+    final writer = widget.writerFor(_edited);
+    if (writer == null) return;
+    setState(() {
+      _forgetTest();
+      _testing = true;
+    });
+    final run = _testRun;
+    List<AiModel>? models;
+    String? error;
+    var needsKey = false;
+    try {
+      try {
+        models = await writer.models();
+      } on NoCredentialException {
+        if (!signIn || !mounted || run != _testRun) rethrow;
+        setState(() => _signingIn = true);
+        await writer.signIn();
+        models = await writer.models();
+      }
+    } on NoCredentialException {
+      needsKey = true;
+      error = 'Enter an API key, or press Test to sign in with your browser.';
+    } on NotesWriterException catch (e) {
+      error = e.message;
+    }
+    if (!mounted || run != _testRun) return;
+    setState(() {
+      _testing = false;
+      _signingIn = false;
+      _models = models;
+      _keyError = error;
+      _needsKey = needsKey;
+    });
+  }
+
+  /// Saves and closes. A new key is tested first; if it fails, the dialog stays
+  /// open to show why, and saving again keeps the key anyway (say, when offline).
   Future<void> _save() async {
-    await AiSettings(provider: _provider, model: _model.text, apiKey: _key.text).save(widget.prefs);
+    if (_unproven && _keyError == null) {
+      await _testKey();
+      if (!mounted || _unproven) return;
+    }
+    await _edited.save(widget.prefs);
     if (mounted) Navigator.pop(context, int.tryParse(_rows.text) ?? defaultSidebarMaxRows);
+  }
+
+  String _modelName(String id) {
+    final models = _models;
+    if (models == null) return id;
+    for (final m in models) {
+      if (m.id == id) return m.name;
+    }
+    return '$id (not in the list for this key)';
+  }
+
+  Widget _modelPicker() {
+    final models = _models ?? const <AiModel>[];
+    return DropdownButtonFormField<String>(
+      initialValue: _model,
+      isExpanded: true,
+      menuMaxHeight: 400,
+      decoration: InputDecoration(
+        labelText: 'Model',
+        helperText: _models == null ? 'The other models are listed once the key passes its test' : null,
+      ),
+      items: [
+        DropdownMenuItem(value: '', child: Text('Default: ${_modelName(AiSettings.defaultModels[_provider] ?? '')}')),
+        // Keep a saved model selectable when the list is missing or no longer has it.
+        if (_model.isNotEmpty && !models.any((m) => m.id == _model)) DropdownMenuItem(value: _model, child: Text(_modelName(_model))),
+        for (final m in models) DropdownMenuItem(value: m.id, child: Text(m.name)),
+      ],
+      onChanged: (v) => setState(() => _model = v ?? ''),
+    );
+  }
+
+  /// The test's outcome, with the button that runs it again.
+  Widget _keyStatus() {
+    final scheme = Theme.of(context).colorScheme;
+    final models = _models;
+    final (icon, color, text) = switch ((_testing, _keyError, models)) {
+      (true, _, _) => (null, scheme.outline, _signingIn ? 'Finish signing in in your browser…' : 'Testing…'),
+      (_, final String prompt, _) when _needsKey => (Icons.info_outline, scheme.primary, prompt),
+      (_, final String error, _) => (Icons.error_outline, scheme.error, error),
+      (_, _, final List<AiModel> found) => (
+        Icons.check_circle_outline,
+        scheme.primary,
+        '${_edited.apiKey.isEmpty ? 'The sign-in' : 'The key'} works: ${found.length} model${found.length == 1 ? '' : 's'} available.',
+      ),
+      _ => (null, scheme.outline, 'Not tested yet'),
+    };
+    return Row(
+      children: [
+        if (_testing)
+          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+        else if (icon != null)
+          Icon(icon, size: 16, color: color),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SelectableText(text, style: TextStyle(fontSize: 12.5, color: color)),
+        ),
+        TextButton(onPressed: _testing ? null : () => _testKey(signIn: true), child: const Text('Test')),
+      ],
+    );
   }
 
   @override
@@ -109,17 +276,14 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                   const DropdownMenuItem(value: AiSettings.none, child: Text('None')),
                   for (final e in AiSettings.providers.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
                 ],
-                onChanged: (v) => setState(() => _provider = v ?? AiSettings.none),
+                onChanged: _providerChanged,
               ),
               if (ai) ...[
                 const SizedBox(height: 8),
                 TextField(
-                  controller: _model,
-                  decoration: InputDecoration(labelText: 'Model', hintText: AiSettings.defaultModels[_provider], helperText: 'Leave empty for the default'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
                   controller: _key,
+                  onChanged: _keyChanged,
+                  onSubmitted: (_) => _testKey(),
                   obscureText: !_showKey,
                   decoration: InputDecoration(
                     labelText: 'API key (optional)',
@@ -133,6 +297,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 4),
+                _keyStatus(),
+                const SizedBox(height: 8),
+                _modelPicker(),
               ],
             ],
           ),
@@ -140,7 +308,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(onPressed: _save, child: Text(_unproven && _keyError != null ? 'Save anyway' : 'Save')),
       ],
     );
   }
