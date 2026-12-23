@@ -60,9 +60,6 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   bool _needsKey = false;
   bool _testing = false;
 
-  /// Whether the test is waiting for a sign-in in the browser.
-  bool _signingIn = false;
-
   /// Counts the tests, so that a reply about an earlier key is ignored.
   int _testRun = 0;
   Timer? _testSoon;
@@ -90,7 +87,6 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     _testSoon?.cancel();
     _testRun++;
     _testing = false;
-    _signingIn = false;
     _models = null;
     _keyError = null;
     _needsKey = false;
@@ -110,9 +106,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     if (_edited.enabled) _testKey();
   }
 
-  /// Tests the key by listing the models it can use. With [signIn], having no key
-  /// or other credential starts a sign-in in the browser instead of asking for one.
-  Future<void> _testKey({bool signIn = false}) async {
+  /// Tests the key by listing the models it can use.
+  Future<void> _testKey() async {
     final writer = widget.writerFor(_edited);
     if (writer == null) return;
     setState(() {
@@ -124,24 +119,16 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     String? error;
     var needsKey = false;
     try {
-      try {
-        models = await writer.models();
-      } on NoCredentialException {
-        if (!signIn || !mounted || run != _testRun) rethrow;
-        setState(() => _signingIn = true);
-        await writer.signIn();
-        models = await writer.models();
-      }
+      models = await writer.models();
     } on NoCredentialException {
       needsKey = true;
-      error = 'Enter an API key, or press Test to sign in with your browser.';
+      error = 'Enter an API key to test it and list its models.';
     } on NotesWriterException catch (e) {
       error = e.message;
     }
     if (!mounted || run != _testRun) return;
     setState(() {
       _testing = false;
-      _signingIn = false;
       _models = models;
       _keyError = error;
       _needsKey = needsKey;
@@ -193,7 +180,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     final scheme = Theme.of(context).colorScheme;
     final models = _models;
     final (icon, color, text) = switch ((_testing, _keyError, models)) {
-      (true, _, _) => (null, scheme.outline, _signingIn ? 'Finish signing in in your browser…' : 'Testing…'),
+      (true, _, _) => (null, scheme.outline, 'Testing…'),
       (_, final String prompt, _) when _needsKey => (Icons.info_outline, scheme.primary, prompt),
       (_, final String error, _) => (Icons.error_outline, scheme.error, error),
       (_, _, final List<AiModel> found) => (
@@ -213,7 +200,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         Expanded(
           child: SelectableText(text, style: TextStyle(fontSize: 12.5, color: color)),
         ),
-        TextButton(onPressed: _testing ? null : () => _testKey(signIn: true), child: const Text('Test')),
+        TextButton(onPressed: _testing ? null : _testKey, child: const Text('Test')),
       ],
     );
   }

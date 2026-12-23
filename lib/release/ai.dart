@@ -62,10 +62,6 @@ abstract class NotesWriter {
   /// Throws [NotesWriterException] with a message fit to show.
   Future<List<AiModel>> models();
 
-  /// Signs in through the browser, for when there is no API key. Returns once the
-  /// person has approved. Throws [NotesWriterException] with a message fit to show.
-  Future<void> signIn();
-
   /// Returns Markdown. Throws [NotesWriterException] with a message fit to show.
   Future<String> write({required String system, required String prompt});
 }
@@ -98,7 +94,6 @@ class ClaudeNotesWriter implements NotesWriter {
   final Uri endpoint;
   final Map<String, String> environment;
   final Future<String?> Function() antToken;
-  final Future<void> Function() antLogin;
 
   ClaudeNotesWriter({
     this.model = defaultModel,
@@ -106,7 +101,6 @@ class ClaudeNotesWriter implements NotesWriter {
     Uri? endpoint,
     Map<String, String>? environment,
     Future<String?> Function()? antToken,
-    this.antLogin = runAntLogin,
   }) : endpoint = endpoint ?? Uri.parse('https://api.anthropic.com/v1/messages'),
        environment = environment ?? Platform.environment,
        antToken = antToken ?? _antToken;
@@ -131,38 +125,6 @@ class ClaudeNotesWriter implements NotesWriter {
     } catch (_) {
       return null; // ant isn't installed
     }
-  }
-
-  @override
-  Future<void> signIn() => antLogin();
-
-  /// Runs `ant auth login`, which opens the browser, waits for approval and stores the sign-in.
-  /// Tests replace [command].
-  static Future<void> runAntLogin({String command = 'ant'}) async {
-    final Process login;
-    try {
-      // Not through a shell, so that a missing ant is an error here and Apache Ant's ant.bat isn't picked up.
-      login = await Process.start(command, ['auth', 'login']);
-    } on ProcessException {
-      throw NotesWriterException(
-        'Signing in needs Anthropic\'s "ant" command-line tool, which Sprig couldn\'t find. '
-        'Install it and restart Sprig, or enter an API key.',
-      );
-    }
-    // stdin stays open: ant also offers to read a code from it, and gives up if it is closed.
-    final errors = login.stderr.transform(const Utf8Decoder(allowMalformed: true)).join();
-    unawaited(login.stdout.drain<void>());
-    // ant itself gives up after 5 minutes without approval.
-    final code = await login.exitCode.timeout(
-      const Duration(minutes: 6),
-      onTimeout: () {
-        login.kill();
-        return -1;
-      },
-    );
-    if (code == 0) return;
-    final reason = (await errors).trim().split('\n').last.trim();
-    throw NotesWriterException('The sign-in did not finish${reason.isEmpty ? '. Try again.' : ': $reason'}');
   }
 
   /// The request body, without credentials.
