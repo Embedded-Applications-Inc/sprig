@@ -267,7 +267,10 @@ class _SidebarState extends State<Sidebar> {
       indent: indent,
       selected: c.selectedId == r.target,
       onTap: () => c.jumpTo(r.target),
-      onDoubleTap: r.isCurrent || r.kind == RefKind.tag ? null : () => actions.checkoutRef(r),
+      onDoubleTap: switch (r.kind) {
+        RefKind.tag => r.annotated ? () => actions.showTagNotes(r) : null,
+        _ => r.isCurrent ? null : () => actions.checkoutRef(r),
+      },
       onMenu: (p) => showActionMenu(context, p, refMenu(actions, c, r)),
     );
   }

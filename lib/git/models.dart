@@ -12,6 +12,7 @@ class GitRef {
   final String? upstream; // e.g. "origin/main" for local branches
   final int ahead;
   final int behind;
+  final bool annotated; // a tag with a message of its own, such as release notes
 
   const GitRef({
     required this.name,
@@ -22,6 +23,7 @@ class GitRef {
     this.upstream,
     this.ahead = 0,
     this.behind = 0,
+    this.annotated = false,
   });
 }
 
@@ -203,6 +205,14 @@ class ReflogEntry {
   final DateTime date;
   final String subject;
   const ReflogEntry({required this.hash, required this.selector, required this.action, required this.date, required this.subject});
+}
+
+/// The message of an annotated tag, and who tagged it when.
+class TagNotes {
+  final String text;
+  final String tagger;
+  final DateTime? date; // null for a tag made without a tagger
+  const TagNotes({required this.text, required this.tagger, this.date});
 }
 
 /// A configured remote and its URLs as written in the config (before any
