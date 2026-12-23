@@ -162,6 +162,8 @@ List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
       ];
     case RefKind.tag:
       return [
+        MenuAction('Release notes…', icon: Icons.notes, onTap: r.annotated ? () => a.showTagNotes(r) : null),
+        const MenuAction.divider(),
         MenuAction('Checkout', icon: Icons.login, onTap: () => a.checkoutRef(r)),
         MenuAction('Create branch from tag…', icon: Icons.call_split, onTap: () => a.createBranch(r.name, r.name)),
         MenuAction('Push tag', icon: Icons.upload, onTap: () => a.pushTag(r)),

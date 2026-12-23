@@ -293,6 +293,7 @@ class GitRepository {
           upstream: f[4].isEmpty ? null : f[4],
           ahead: ahead,
           behind: behind,
+          annotated: kind == RefKind.tag && f[2].isNotEmpty,
         ),
       );
     }
@@ -818,6 +819,24 @@ class GitRepository {
 
   Future<void> createTag(String name, String at, {String? message}) =>
       message == null || message.isEmpty ? run(['tag', name, at]) : run(['tag', '-a', name, '-F', '-', at], stdin: message);
+
+  /// The message of the annotated tag [name], without its signature.
+  Future<TagNotes> tagNotes(String name) async {
+    final args = [
+      'for-each-ref',
+      '--format=%(objecttype)%1f%(taggername)%1f%(taggerdate:unix)%1f%(contents:signature)%1f%(contents)',
+      'refs/tags/$name',
+    ];
+    final f = (await run(args)).split(_fs);
+    if (f.length < 5 || f[0] != 'tag') throw GitException(args, 0, 'There is no annotated tag "$name".');
+    final seconds = int.tryParse(f[2]);
+    final text = f.skip(4).join(_fs);
+    return TagNotes(
+      text: (f[3].isEmpty ? text : text.replaceFirst(f[3], '')).trim(),
+      tagger: f[1],
+      date: seconds == null ? null : DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+    );
+  }
 
   Future<void> deleteTag(String name) => run(['tag', '-d', name]);
 

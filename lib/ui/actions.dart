@@ -15,6 +15,7 @@ import 'blame_view.dart';
 import 'dialogs.dart';
 import 'reflog_dialog.dart';
 import 'remotes_dialog.dart';
+import 'tag_notes_dialog.dart';
 import 'menus.dart';
 import 'ticket_chip.dart';
 import 'ticket_editor.dart';
@@ -112,6 +113,9 @@ class RepoActions {
     if (r == null) return;
     await c.runOp('Creating tag', () => c.repo.createTag(r.$1, at, message: r.$2), success: 'Created tag ${r.$1}');
   }
+
+  /// Shows the message of the annotated tag [r]: the release notes, for a release tag.
+  Future<void> showTagNotes(GitRef r) => TagNotesDialog.show(context, c, r);
 
   Future<void> deleteRef(GitRef r) async {
     switch (r.kind) {
