@@ -12,6 +12,7 @@ import 'package:sprig/release/config.dart';
 import 'package:sprig/release/notes.dart';
 import 'package:sprig/release/runner.dart';
 import 'package:sprig/release/targets.dart';
+import 'package:sprig/release/writers/claude_writer.dart';
 
 /// The Release view: `.release.json`, notes, version, tag, build, deploy and push.
 void main() {
@@ -541,9 +542,9 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       expect(AiSettings.load(prefs).writer(), isNull);
-      await const AiSettings(provider: 'claude', apiKey: ' sk ').save(prefs);
+      await const AiSettings(provider: 'claude', access: ' sk ').save(prefs);
       final s = AiSettings.load(prefs);
-      expect((s.provider, s.apiKey, s.effectiveModel), ('claude', 'sk', 'claude-opus-5-5'));
+      expect((s.provider, s.access, s.effectiveModel), ('claude', 'sk', 'claude-opus-5-5'));
       expect(s.writer(), isA<ClaudeNotesWriter>());
     });
   });

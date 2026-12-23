@@ -135,7 +135,18 @@ Sprig's own [`.release.json`](.release.json) is a working example:
 - Targets are typed so others can be added later. Publishing to GitHub or GitLab releases (through `gh` / `glab`) or to Bitbucket Downloads (through its REST API) would each be a new `type`, run after the push step because they need the tag on the server. Today a target of an unknown type is listed but can't be ticked.
 - deploytool's `.releaser` is read when a repository has no `.release.json`.
 
-**AI drafts** are set up under **Settings → Release notes AI**. Claude is the only provider so far; others can be added behind the same setting. Sprig calls the Claude API with the first credential it finds: an API key typed in Settings (saved unencrypted in Sprig's settings file), the `ANTHROPIC_API_KEY` environment variable, or a sign-in made with the `ant` command-line tool (`ant auth login`, a Claude Console account). A Claude Team or Pro subscription on claude.ai doesn't include API access; API use is billed through the Console. Settings tests the credential when you enter a key (and with **Test**) by asking for the models it can use, which costs nothing, and lists them in the **Model** menu. Models that can't take the effort level Sprig sends are left out. The model defaults to `claude-opus-5-5`.
+**AI drafts** are set up under **Settings → Release notes AI**, which sends the commit messages of the release to the provider you choose:
+
+| Provider | Without a key or address in Settings | Default model |
+| --- | --- | --- |
+| Claude (Anthropic) | `ANTHROPIC_API_KEY`, or a sign-in made with the `ant` command-line tool (`ant auth login`, a Claude Console account) | `claude-opus-5-5` |
+| ChatGPT (OpenAI) | `OPENAI_API_KEY` | `gpt-6.2-sol` |
+| Gemini (Google) | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-helium` |
+| Ollama | `http://127.0.0.1:11434`, Ollama on this computer | the first one installed |
+
+Each provider keeps its own key and model. Keys typed in Settings are saved unencrypted in Sprig's settings file. API use is billed by the provider, apart from any chat subscription such as Claude Pro or ChatGPT Plus. On Gemini's free tier, Google may use what is sent to improve its products. With Ollama and a model that runs on your own server, nothing leaves it.
+
+Settings tests the key or address when you enter it (and with **Test**) by asking for its models, which costs nothing, and lists them in the **Model** menu. Models that can't write notes are left out: by what the provider says about them, or for OpenAI, which doesn't say, by name. Another provider is a new `NotesWriter` in `lib/release/writers` and an entry in `AiSettings.providers`.
 
 ## Tickets
 
