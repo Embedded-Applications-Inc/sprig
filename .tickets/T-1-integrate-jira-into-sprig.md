@@ -1,7 +1,7 @@
 ---
 id: T-1
 title: Integrate Jira into Sprig
-status: open
+status: done
 type: task
 assignee: Cliff Elion
 created: 2026-12-20 20:11
