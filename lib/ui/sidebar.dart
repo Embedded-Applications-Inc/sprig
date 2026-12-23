@@ -263,7 +263,10 @@ class _SidebarState extends State<Sidebar> {
       label: label,
       bold: r.isCurrent,
       trailing: track.isEmpty ? null : track,
-      tooltip: r.upstream == null ? r.fullName : '${r.fullName}  →  ${r.upstream}',
+      tooltip: [
+        r.upstream == null ? r.fullName : '${r.fullName}  →  ${r.upstream}',
+        ?cloudNote(r, syncedWith: syncedRemote(r, c.refs)?.name),
+      ].join('\n'),
       indent: indent,
       selected: c.selectedId == r.target,
       onTap: () => c.jumpTo(r.target),

@@ -166,7 +166,10 @@ class _CommitHeader extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Wrap(
                     runSpacing: 4,
-                    children: [for (final r in refs) RefBadge(ref: r, onMenu: (p) => showActionMenu(context, p, refMenu(actions, c, r)))],
+                    children: [
+                      for (final r in refs)
+                        RefBadge(ref: r, syncedWith: syncedRemote(r, refs)?.name, onMenu: (p) => showActionMenu(context, p, refMenu(actions, c, r))),
+                    ],
                   ),
                 ),
               Text.rich(ticketSpans(c, commit.subject), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),

@@ -25,6 +25,21 @@ class GitRef {
   });
 }
 
+/// The remote branch in [refs] that local branch [r] is in sync with: its upstream, or the branch of
+/// the same name on origin, at the same commit. Null when there is none.
+GitRef? syncedRemote(GitRef r, Iterable<GitRef> refs) {
+  if (r.kind != RefKind.localBranch) return null;
+  final name = r.upstream ?? 'origin/${r.name}';
+  return refs.where((x) => x.kind == RefKind.remoteBranch && x.name == name && x.target == r.target).firstOrNull;
+}
+
+/// The line of a branch's tooltip that explains its cloud icon, or null for a ref without one.
+/// Git knows where a remote branch is only from the last fetch, so the text says so.
+String? cloudNote(GitRef r, {String? syncedWith}) {
+  if (syncedWith != null) return 'In sync with $syncedWith, as of the last fetch';
+  return r.kind == RefKind.remoteBranch ? 'Remote branch, as of the last fetch' : null;
+}
+
 /// Orders tag names by version, oldest first: v1.9, v1.10-rc1, v1.10. Runs of digits compare
 /// as numbers and a pre-release comes before its release; other names compare as text.
 int compareTagNames(String a, String b) {
