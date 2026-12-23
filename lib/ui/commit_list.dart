@@ -404,7 +404,7 @@ class _CommitRowState extends State<_CommitRow> {
     final consumed = <String>{};
     for (final r in refs) {
       if (r.kind == RefKind.localBranch) {
-        final twin = refs.where((x) => x.kind == RefKind.remoteBranch && x.name == (r.upstream ?? 'origin/${r.name}')).firstOrNull;
+        final twin = syncedRemote(r, refs);
         if (twin != null) consumed.add(twin.name);
         out.add(RefBadge(ref: r, syncedWith: twin?.name, onMenu: (p) => showActionMenu(context, p, refMenu(widget.actions, widget.c, r))));
       }
@@ -492,7 +492,7 @@ class RefBadge extends StatelessWidget {
     );
     if (onMenu == null) return badge;
     return Tooltip(
-      message: [if (!_detached) ref!.fullName, if (syncedWith != null) 'In sync with $syncedWith, as of the last fetch'].join('\n'),
+      message: _detached ? '' : [ref!.fullName, ?cloudNote(ref!, syncedWith: syncedWith)].join('\n'),
       child: GestureDetector(onSecondaryTapUp: (d) => onMenu!(d.globalPosition), child: badge),
     );
   }
