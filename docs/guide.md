@@ -58,7 +58,9 @@ flutter build linux --release   # binary in build/linux/x64/release/bundle/sprig
 
 ## Releases
 
-Releases are built on the platform they target (Flutter can't cross-compile). From the repo root, run `build.cmd` on Windows or `./build.sh` on Linux; each runs that platform's packaging script below.
+GitHub can build the packages for you. When a `v*` tag is pushed, the **Release packages** workflow (`.github/workflows/release.yml`) builds the Windows installer and zip and the Linux package, checks that each one installs and starts, and attaches them to the tag's release, or to a new draft with the tag's notes if there is none. To build a tag again, open **Actions > Release packages > Run workflow** and enter it.
+
+To build them yourself: each is built on the platform it targets (Flutter can't cross-compile). From the repo root, run `build.cmd` on Windows or `./build.sh` on Linux; each runs that platform's packaging script below.
 
 **Linux x64:**
 
@@ -70,8 +72,6 @@ tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.
 `build.sh` also deploys the app to `_deploy/sprig`, replacing the copy there (close Sprig if it is running from that folder). Run `scripts/package_linux.sh --deploy-to <folder>` to deploy somewhere else, or without `--deploy-to` to only build the archive.
 
 `install.sh` installs for the current user without root: the app goes in `~/.local/opt/sprig`, a `sprig` launcher in `~/.local/bin`, and a menu entry with an icon. `uninstall.sh` removes them.
-
-You don't need a Linux computer to release for Linux. When a `v*` tag is pushed to GitHub, the **Linux release** workflow (`.github/workflows/linux-release.yml`) builds the package and attaches it to the tag's release, or to a new draft with the tag's notes if there is none. To build a tag again, open **Actions > Linux release > Run workflow** and enter it.
 
 **Windows x64:** on a Windows PC with Flutter, Visual Studio 2022 ("Desktop development with C++") and Git for Windows, run this from the repo root:
 
