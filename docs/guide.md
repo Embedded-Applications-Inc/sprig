@@ -58,7 +58,9 @@ flutter build linux --release   # binary in build/linux/x64/release/bundle/sprig
 
 ## Releases
 
-Releases are built on the platform they target (Flutter can't cross-compile). From the repo root, run `build.cmd` on Windows or `./build.sh` on Linux; each runs that platform's packaging script below.
+GitHub can build the packages for you. When a `v*` tag is pushed, the **Release packages** workflow (`.github/workflows/release.yml`) builds the Windows installer and zip and the Linux package, checks that each one installs and starts, and attaches them to the tag's release, or to a new draft with the tag's notes if there is none. To build a tag again, open **Actions > Release packages > Run workflow** and enter it.
+
+To build them yourself: each is built on the platform it targets (Flutter can't cross-compile). From the repo root, run `build.cmd` on Windows or `./build.sh` on Linux; each runs that platform's packaging script below.
 
 **Linux x64:**
 
