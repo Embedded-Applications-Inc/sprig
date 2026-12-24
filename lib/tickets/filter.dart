@@ -53,7 +53,7 @@ class TicketFilter {
   /// [me] is the name tickets assigned to the user carry.
   bool matches(Ticket t, {required String me}) {
     if (scope != TicketScope.all && !t.isOpen) return false;
-    if (scope == TicketScope.mine && t.assignee.toLowerCase() != me.toLowerCase()) return false;
+    if (scope == TicketScope.mine && (me.isEmpty || t.assignee.toLowerCase() != me.toLowerCase())) return false;
     final inSprint = switch (sprint) {
       null => true,
       runningSprint => t.sprints.any((s) => s.isActive),

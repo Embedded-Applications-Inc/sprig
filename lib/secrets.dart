@@ -233,6 +233,18 @@ class TicketAccounts {
     await secrets.write('jira:${_host(site)}', token.trim());
   }
 
+  /// The GitHub token pasted into Sprig, or null when there is none (git's own sign-in is used then).
+  Future<String?> gitHubToken() async {
+    final token = await secrets.read(_gitHub);
+    return token == null || token.isEmpty ? null : token;
+  }
+
+  Future<void> setGitHubToken(String token) => secrets.write(_gitHub, token.trim());
+
+  Future<void> forgetGitHubToken() => secrets.delete(_gitHub);
+
+  static const _gitHub = 'github:github.com';
+
   Future<void> forgetJira(String site) async {
     await prefs.remove('jiraEmail:${_host(site)}');
     await secrets.delete('jira:${_host(site)}');

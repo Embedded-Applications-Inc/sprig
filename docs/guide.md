@@ -23,7 +23,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone. The **+** button and a right-click anywhere on the tab line also list recently viewed repositories (most recent first; switching tabs counts as viewing), so a closed tab is one click away.
 - **Collections**: a named set of repositories that opens as a group of tabs. Drag a tab onto a collection's chip, right-click a tab and choose **Add to collection…**, or use **New collection from open tabs…** in the **+** menu. Open a collection from the **+** menu, the tab line's right-click menu or the start page. On the tab bar a group is a colored chip followed by its tabs, which a line in the same color underlines. Click the chip to hide or show the tabs. Right-click it to rename the collection, change its color, reopen repos you closed, close or ungroup the tabs, or delete the collection. Closing one tab keeps it in the collection, and groups (hidden or not) are restored on restart.
 - **Build** (toolbar button, shown for repositories with a `.release.json`): a release build (checks, version, release notes, annotated tag, build, deploy and push, one step at a time) or an incremental build (build and deploy only). The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
-- **Tickets** (the **Git | Tickets** switch at the left of the toolbar; the badge counts the open ones): shows the repository's tickets in place of the log, with a list and the selected ticket. The toolbar and the left panel change with the mode. Tickets are Markdown files in `.tickets/` that you commit with the code, or the issues of a Jira project. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
+- **Tickets** (the **Git | Tickets** switch at the left of the toolbar; the badge counts the open ones): shows the repository's tickets in place of the log, with a list and the selected ticket. The toolbar and the left panel change with the mode. Tickets are Markdown files in `.tickets/` that you commit with the code, or the issues of a GitHub repository or a Jira project. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - Light, dark and system themes.
@@ -181,9 +181,28 @@ Happens only with "whole file" on.
 - **Numbering** is `T-1`, `T-2`, … A new ticket gets a number above every ticket on any branch this clone has, deleted ones included. Two people can still each create the same number on branches that haven't met; after the merge Sprig shows a warning with **Renumber the newer**. Commits that mention the old id keep pointing at the ticket that kept it.
 - A ticket created on a branch is only on that branch until it is merged, like any other file.
 
+### GitHub
+
+A repository can use its GitHub issues as tickets. The gear in the left panel's **Tracker** section (or **Use GitHub or Jira instead…** when there are no tickets yet) opens **Ticket tracker**: pick GitHub, and Sprig fills in the repository from the remotes (`upstream` first, then `origin`). **Test connection** checks it before anything is saved.
+
+- The repository goes in `.tickets.json` in the repository's root, which you commit so everyone uses the same tracker:
+
+  ```json
+  { "provider": "github", "repo": "owner/name" }
+  ```
+
+- **Signing in**: Sprig uses the GitHub sign-in git already has, from Git Credential Manager, GitHub CLI or another credential helper. If git has none, **Sign in…** lets the helper open the browser. If you push over SSH, or your helper can't sign in, choose **Use a token instead…** and paste a [GitHub token](https://github.com/settings/personal-access-tokens/new) with the **Issues: Read and write** permission. It is kept where Jira tokens are, and is used before git's sign-in. Sprig sends either only to `api.github.com`.
+- **Without a sign-in** you can read the issues of a public repository, but not change them. GitHub then allows 60 requests an hour.
+- An issue is `#12` in commit messages, and **Start work** makes `feature/12-<title>` (`bugfix/…` for a bug). "pull request #12" and "owner/other#12" aren't taken for issues of this repository.
+- **Status**: GitHub issues are only open or closed, so one with the label `in progress` counts as in progress. Sprig adds that label to the repository the first time it is needed, and takes it off an issue that is closed or moved back to open. An issue can be closed as done or as not planned.
+- **Type** comes from the labels `bug` and `enhancement` (or `feature`), or from the issue's own type where an organization uses those.
+- Changing labels or the assignee needs triage or write access to the repository; anyone signed in can add issues and comments.
+- The list shows the 100 most recently updated issues and, in a bigger repository, up to 500 open ones (fewer where many pull requests are open, as GitHub counts those too). Sprig doesn't delete issues.
+- Only github.com is supported; GitHub Enterprise Server is not.
+
 ### Jira
 
-A repository can use a Jira Cloud project instead of local files. The gear in the left panel's **Tracker** section (or **Use Jira instead…** when there are no tickets yet) opens **Ticket tracker**: pick Jira, enter the site (`https://yourcompany.atlassian.net`) and the project key, then your Atlassian email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). **Test connection** checks the sign-in and the project before anything is saved.
+A repository can use a Jira Cloud project instead of local files. The gear in the left panel's **Tracker** section (or **Use GitHub or Jira instead…** when there are no tickets yet) opens **Ticket tracker**: pick Jira, enter the site (`https://yourcompany.atlassian.net`) and the project key, then your Atlassian email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). **Test connection** checks the sign-in and the project before anything is saved.
 
 - **Copy the settings of another repository…** in the dialog lists the Jira settings of the other repositories Sprig knows (open tabs and recent ones) and fills the form from the one you pick, for when several repositories share a project or a site. The sign-in is kept per site, so one saved for that site is used here too.
 - The site, project and an optional JQL filter go in `.tickets.json` in the repository's root, which you commit so everyone on the repository uses the same tracker:
@@ -204,7 +223,7 @@ A repository can use a Jira Cloud project instead of local files. The gear in th
 - Only Jira Cloud is supported (email and API token); Jira Data Center is not.
 - Switching a repository to Jira leaves its local tickets in `.tickets/`, where they are no longer shown. Choosing **Local files** again removes `.tickets.json` and shows them.
 
-GitHub and GitLab issues are planned behind the same interface (`TicketStore` in `lib/tickets/store.dart`).
+GitLab issues could be added behind the same interface (`TicketStore` in `lib/tickets/store.dart`).
 
 ## Design
 
@@ -214,7 +233,7 @@ Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses 
 | --- | --- |
 | `lib/git/` | Models and the git CLI wrapper and parsers |
 | `lib/graph/lanes.dart` | Lane assignment for the commit graph |
-| `lib/tickets/` | Ticket model, the stores (files in `.tickets/`, Jira) and the Jira rich-text converter |
+| `lib/tickets/` | Ticket model, the stores (files in `.tickets/`, GitHub, Jira) and the Jira rich-text converter |
 | `lib/secrets.dart` | Where API tokens are kept: Windows Credential Manager, the Linux keyring, or the settings file |
 | `lib/repo_controller.dart` | Per-repo state: log, refs, selection, diff loading |
 | `lib/ui/` | Widgets: commit list, graph painter, sidebar, details, diff, dialogs, menus |
