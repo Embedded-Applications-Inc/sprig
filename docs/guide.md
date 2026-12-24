@@ -71,6 +71,8 @@ tar xzf dist/sprig-*-linux-x64.tar.gz -C /tmp && /tmp/sprig-*-linux-x64/install.
 
 `install.sh` installs for the current user without root: the app goes in `~/.local/opt/sprig`, a `sprig` launcher in `~/.local/bin`, and a menu entry with an icon. `uninstall.sh` removes them.
 
+You don't need a Linux computer to release for Linux. When a `v*` tag is pushed to GitHub, the **Linux release** workflow (`.github/workflows/linux-release.yml`) builds the package and attaches it to the tag's release, or to a new draft with the tag's notes if there is none. To build a tag again, open **Actions > Linux release > Run workflow** and enter it.
+
 **Windows x64:** on a Windows PC with Flutter, Visual Studio 2022 ("Desktop development with C++") and Git for Windows, run this from the repo root:
 
 ```powershell
