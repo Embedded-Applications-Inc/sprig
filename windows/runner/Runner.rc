@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "Sprig git client" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "sprig" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 Embedded Inc. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Embedded Applications, Inc. MIT License." "\0"
             VALUE "OriginalFilename", "sprig.exe" "\0"
             VALUE "ProductName", "Sprig" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
