@@ -163,7 +163,7 @@ class _Empty extends StatelessWidget {
             const SizedBox(height: 16),
             FilledButton.icon(onPressed: onNew, icon: const Icon(Icons.add, size: 18), label: const Text('New ticket')),
             const SizedBox(height: 8),
-            TextButton(onPressed: onTracker, child: const Text('Use Jira instead…')),
+            TextButton(onPressed: onTracker, child: const Text('Use GitHub or Jira instead…')),
           ],
         ),
       ),

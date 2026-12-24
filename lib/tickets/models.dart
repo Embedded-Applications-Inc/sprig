@@ -42,7 +42,7 @@ class TicketSprint {
 }
 
 class Ticket {
-  /// The key people write in commit messages and branch names, e.g. "T-12".
+  /// The key people write in commit messages and branch names, e.g. "T-12" or "#12".
   final String id;
   final String title;
   final TicketStatus status;
@@ -176,8 +176,8 @@ class Ticket {
   );
 
   /// The branch to work on this ticket in: `feature/T-12-fix-the-thing`, or
-  /// `bugfix/…` for a bug.
-  String get branchName => '${isBug ? 'bugfix' : 'feature'}/$id${slug.isEmpty ? '' : '-$slug'}';
+  /// `bugfix/…` for a bug. The "#" of a GitHub issue is left out: shells take it for a comment.
+  String get branchName => '${isBug ? 'bugfix' : 'feature'}/${id.replaceFirst('#', '')}${slug.isEmpty ? '' : '-$slug'}';
 
   /// The title as it appears in file and branch names: lower case, words joined with "-".
   String get slug => slugify(title);

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'git/credentials.dart';
 import 'git/models.dart';
 import 'git/repository.dart';
 import 'graph/lanes.dart';
@@ -11,6 +12,7 @@ import 'release/config.dart';
 import 'secrets.dart';
 import 'tickets/config.dart';
 import 'tickets/filter.dart';
+import 'tickets/github.dart';
 import 'tickets/jira.dart';
 import 'tickets/local_store.dart';
 import 'tickets/models.dart';
@@ -64,6 +66,9 @@ class RepoController extends ChangeNotifier {
   /// Which tracker the repository uses, from `.tickets.json`; local files without one.
   TicketsConfig ticketsConfig = const TicketsConfig();
   TicketStore ticketStore;
+
+  /// GitHub's API; tests point it at their own server.
+  String gitHubApi = GitHubClient.defaultApi;
   List<Ticket> tickets = [];
 
   /// Tickets by id. Where two share an id (see [duplicateTicketIds]) this has the first.
@@ -657,13 +662,42 @@ class RepoController extends ChangeNotifier {
       );
       return;
     }
+    if (cfg.isGitHub && cfg.repo.isNotEmpty) {
+      ticketStore = GitHubTicketStore(gitHubClient(cfg.repo), cfg.repo);
+      return;
+    }
     ticketStore = LocalTicketStore(repo.path);
-    if (cfg.isJira) {
+    if (cfg.isGitHub) {
+      ticketsError = '${TicketsConfig.fileName} names GitHub but not the repository, as "repo": "owner/name".';
+      ticketsNeedSettings = true;
+    } else if (cfg.isJira) {
       ticketsError = '${TicketsConfig.fileName} names Jira but not the site and project.';
       ticketsNeedSettings = true;
     } else if (cfg.provider != TicketsConfig.local) {
       ticketsError = 'This version of Sprig doesn\'t know the "${cfg.provider}" tracker in ${TicketsConfig.fileName}. Showing local tickets.';
     }
+  }
+
+  /// A client for [name]'s issues, signed in with the token pasted into Sprig
+  /// if there is one, else with the sign-in git uses to push there.
+  GitHubClient gitHubClient(String name) => GitHubClient(() async {
+    final own = await accounts?.gitHubToken();
+    if (own != null) return GitHubSignIn(own);
+    final git = await GitCredentials(repo.path).find(GitHubClient.host, path: '$name.git');
+    return git == null ? null : GitHubSignIn(git.password, fromGit: true);
+  }, api: gitHubApi);
+
+  /// The GitHub repository this one's remotes point at, or null. For a fork
+  /// that has the original as "upstream", that is where the issues are.
+  Future<String?> gitHubRepoFromRemotes() async {
+    final remotes = await repo.remoteList();
+    int rank(String name) => switch (name) {
+      'upstream' => 0,
+      'origin' => 1,
+      _ => 2,
+    };
+    final byRank = [...remotes]..sort((a, b) => rank(a.name).compareTo(rank(b.name)));
+    return byRank.map((r) => parseGitHubRepo(r.url)).nonNulls.firstOrNull;
   }
 
   void _setTickets(List<Ticket> list) {
@@ -711,7 +745,7 @@ class RepoController extends ChangeNotifier {
         for (final t in tickets)
           if (t.detailed) t.id: t,
       };
-      _setTickets([for (final t in list) had[t.id] == null ? t : t.withDetailsFrom(had[t.id]!)]);
+      _setTickets([for (final t in list) had[t.id] == null || t.detailed ? t : t.withDetailsFrom(had[t.id]!)]);
       ticketsError = null;
       ticketsNeedSettings = false;
       final selected = selectedTicket;
@@ -751,6 +785,8 @@ class RepoController extends ChangeNotifier {
     } on FileSystemException catch (e) {
       onMessage?.call('Could not write ${TicketsConfig.fileName}: ${e.osError?.message ?? e.message}', isError: true);
     }
+    final store = ticketStore;
+    if (store is GitHubTicketStore) store.forgetSignIn();
     await refresh();
     // The same tracker with a new sign-in: ask it again.
     if (!ticketStore.isLocal && !ticketsLoading) await reloadTickets();
