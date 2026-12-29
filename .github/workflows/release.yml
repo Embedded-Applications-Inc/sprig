@@ -3,20 +3,25 @@
 # - When a v* tag is pushed, the packages are attached to that tag's release. If there is no release
 #   yet, a draft is made with the tag's notes, for you to check and publish.
 # - Run by hand (Actions > Release packages > Run workflow) it does the same for a tag you name.
-# - When something the packages are made with changes, they are built as a check and attached nowhere.
+# - For a pull request, and when one is merged to main, they are built as a check and attached nowhere.
 name: Release packages
 
 on:
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - docs/**
+      - LICENSE
+      - screenshot.png
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['v*']
     # For branches only; GitHub doesn't apply these to tags.
-    paths:
-      - .github/workflows/release.yml
-      - scripts/**
-      - linux/**
-      - windows/**
-      - pubspec.*
+    paths-ignore:
+      - '**.md'
+      - docs/**
+      - LICENSE
+      - screenshot.png
   workflow_dispatch:
     inputs:
       tag:
@@ -29,6 +34,11 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request replaces the run of the one before; other runs are left alone.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   FLUTTER_VERSION: 3.44.4

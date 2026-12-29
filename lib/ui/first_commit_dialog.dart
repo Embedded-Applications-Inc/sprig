@@ -249,7 +249,8 @@ class _FirstCommitDialogState extends State<FirstCommitDialog> {
                             'would be added as an embedded repo. Consider ignoring ${nested.length == 1 ? 'it' : 'them'} or using a submodule.',
                           ),
                         Expanded(
-                          child: Container(
+                          // Not a Container: its color would hide the ripples of the check boxes.
+                          child: Ink(
                             decoration: BoxDecoration(
                               color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
                               borderRadius: BorderRadius.circular(8),

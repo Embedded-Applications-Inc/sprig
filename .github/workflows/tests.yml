@@ -1,0 +1,65 @@
+# Analyzes the code and runs the tests, for a pull request and when one is merged to main.
+# release.yml builds the packages at the same times.
+name: Tests
+
+on:
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - docs/**
+      - LICENSE
+      - screenshot.png
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - docs/**
+      - LICENSE
+      - screenshot.png
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the one before; other runs are left alone.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.44.4 # Also in release.yml
+
+jobs:
+  test:
+    # Both, as paths, line endings and shells differ between them.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Give git a name and email
+        # As on any computer that commits are made on; a test makes one.
+        run: |
+          git config --global user.name Tests
+          git config --global user.email tests@example.com
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        # Also when the analyzer found something, to see everything at once.
+        if: success() || failure()
+        run: flutter test --reporter github
