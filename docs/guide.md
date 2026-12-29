@@ -26,6 +26,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 - **Tickets** (the **Git | Tickets** switch at the left of the toolbar; the badge counts the open ones): shows the repository's tickets in place of the log, with a list and the selected ticket. The toolbar and the left panel change with the mode. Tickets are Markdown files in `.tickets/` that you commit with the code, or the issues of a GitHub repository or a Jira project. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
+- **Window position**: on Windows, Sprig reopens on the monitor, and at the position and size, where you left it.
 - Light, dark and system themes.
 
 ## Keyboard

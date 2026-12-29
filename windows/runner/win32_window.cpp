@@ -4,6 +4,7 @@
 #include <flutter_windows.h>
 
 #include "resource.h"
+#include "window_placement.h"
 
 namespace {
 
@@ -146,11 +147,15 @@ bool Win32Window::Create(const std::wstring& title,
 
   UpdateTheme(window);
 
+  // Before the content is made, so that it starts out at the right size.
+  show_maximized_ = RestoreWindowPlacement(window);
+
   return OnCreate();
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return ShowWindow(window_handle_,
+                    show_maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
 }
 
 // static
@@ -179,6 +184,21 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_EXITSIZEMOVE:
+      SaveWindowPlacement(hwnd);
+      return 0;
+
+    case WM_CLOSE:
+      // Also catches what isn't a drag: maximizing, snapping with the keyboard.
+      SaveWindowPlacement(hwnd);
+      break;
+
+    case WM_ENDSESSION:
+      if (wparam) {
+        SaveWindowPlacement(hwnd);
+      }
+      break;
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
