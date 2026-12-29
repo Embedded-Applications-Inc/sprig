@@ -7,6 +7,7 @@ import 'actions.dart';
 import 'commit_list.dart';
 import 'details_panel.dart';
 import 'menus.dart';
+import 'notes_dialog.dart';
 import 'release_dialog.dart';
 import 'sidebar.dart';
 import 'split.dart';
@@ -43,6 +44,10 @@ class SearchIntent extends Intent {
 class ShowTicketsIntent extends Intent {
   final bool show;
   const ShowTicketsIntent(this.show);
+}
+
+class NotesIntent extends Intent {
+  const NotesIntent();
 }
 
 /// One repository: its log (Git mode) or its tickets (Tickets mode). The
@@ -92,6 +97,7 @@ class _RepoPageState extends State<RepoPage> {
             const SingleActivator(LogicalKeyboardKey.keyF, control: true): const SearchIntent(),
             const SingleActivator(LogicalKeyboardKey.digit1, control: true): const ShowTicketsIntent(false),
             const SingleActivator(LogicalKeyboardKey.digit2, control: true): const ShowTicketsIntent(true),
+            const SingleActivator(LogicalKeyboardKey.digit3, control: true): const NotesIntent(),
             // Without their buttons on screen these would act unseen.
             if (!c.showTickets) ...{
               const SingleActivator(LogicalKeyboardKey.keyK, control: true): const CommitIntent(),
@@ -104,6 +110,7 @@ class _RepoPageState extends State<RepoPage> {
             actions: {
               RefreshIntent: CallbackAction<RefreshIntent>(onInvoke: (_) => _refresh()),
               ShowTicketsIntent: CallbackAction<ShowTicketsIntent>(onInvoke: (i) => _show(tickets: i.show)),
+              NotesIntent: CallbackAction<NotesIntent>(onInvoke: (_) => NotesDialog.show(context, c)),
               SearchIntent: CallbackAction<SearchIntent>(onInvoke: (_) => _focusSearch()),
               CommitIntent: CallbackAction<CommitIntent>(onInvoke: (_) => actions.commit()),
               PushIntent: CallbackAction<PushIntent>(onInvoke: (_) => actions.push()),
@@ -226,8 +233,8 @@ class _RepoPageState extends State<RepoPage> {
     // the switch looks the same in both modes so that it stays put when clicked.
     final winW = MediaQuery.sizeOf(context).width;
     final compactSwitch = winW < 1000;
-    final compact = c.showTickets ? compactSwitch : winW < 1400;
-    final branchWidth = c.showTickets ? (winW - 700).clamp(100.0, 320.0) : (winW - (compact ? 900 : 1370)).clamp(100.0, compact ? 200.0 : 320.0);
+    final compact = c.showTickets ? compactSwitch : winW < 1440;
+    final branchWidth = c.showTickets ? (winW - 740).clamp(100.0, 320.0) : (winW - (compact ? 940 : 1410)).clamp(compact ? 60.0 : 100.0, compact ? 200.0 : 320.0);
     final branch = c.state.currentBranch ?? 'detached @ ${c.state.headHash.isEmpty ? '—' : c.state.headHash.substring(0, 7)}';
     final refreshing = c.loading || (c.showTickets && c.ticketsLoading);
     // [menu] holds the button's less common variants, shown on right-click.
@@ -408,6 +415,11 @@ class _RepoPageState extends State<RepoPage> {
             const SizedBox(width: 4),
             IconButton(tooltip: 'Reflog — recover lost commits', onPressed: actions.reflog, icon: const Icon(Icons.restore_page_outlined)),
           ],
+          IconButton(
+            tooltip: 'Notes — this repository\'s TODO.md (Ctrl+3)',
+            onPressed: () => NotesDialog.show(context, c),
+            icon: const Icon(Icons.sticky_note_2_outlined),
+          ),
           IconButton(
             tooltip: 'Refresh (F5)',
             onPressed: refreshing ? null : _refresh,

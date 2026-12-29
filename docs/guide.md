@@ -26,6 +26,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 - **Collections**: a named set of repositories that opens as a group of tabs. Drag a tab onto a collection's chip, right-click a tab and choose **Add to collection…**, or use **New collection from open tabs…** in the **+** menu. Open a collection from the **+** menu, the tab line's right-click menu or the start page. On the tab bar a group is a colored chip followed by its tabs, which a line in the same color underlines. Click the chip to hide or show the tabs. Right-click it to rename the collection, change its color, reopen repos you closed, close or ungroup the tabs, or delete the collection. Closing one tab keeps it in the collection, and groups (hidden or not) are restored on restart.
 - **Build** (toolbar button, shown for repositories with a `.release.json`): a release build (checks, version, release notes, annotated tag, build, deploy and push, one step at a time) or an incremental build (build and deploy only). The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
 - **Tickets** (the **Git | Tickets** switch at the left of the toolbar; the badge counts the open ones): shows the repository's tickets in place of the log, with a list and the selected ticket. The toolbar and the left panel change with the mode. Tickets are Markdown files in `.tickets/` that you commit with the code, or the issues of a GitHub repository or a Jira project. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
+- **Notes** (toolbar button): shows the `TODO.md` in the root of the repository as formatted text, for ideas and status that don't belong in a ticket. Click a check box to tick it, or a heading, list item or paragraph to edit its Markdown in place. `Enter` in a list item starts the next one, and a piece you leave blank is removed. Every finished edit is saved, and only the lines you changed are written differently. The **<>** button edits the whole file as text, which is saved when you switch back or close the window. The file is like any other in the repository: commit it to share it, and note that each branch has its own version.
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
 - **Window position**: on Windows, Sprig reopens on the monitor, and at the position and size, where you left it.
@@ -37,6 +38,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 | --- | --- |
 | `F5` / `Ctrl+R` | Refresh |
 | `Ctrl+1` / `Ctrl+2` | Git / Tickets |
+| `Ctrl+3` | Notes |
 | `Ctrl+F` | Search the log, or the tickets in Tickets mode |
 | `Ctrl+K` | Commit |
 | `Ctrl+Shift+K` | Push |
@@ -46,6 +48,8 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 | `Alt+↑` / `Alt+↓` (in the diff's full view) | Previous / next changed file |
 | `Esc` (in the diff's full view) | Back to the log |
 | `Ctrl+Enter` (in the commit dialog) | Commit |
+| `Enter` / `Shift+Enter` (in a list item of the notes) | Next item / new line |
+| `Ctrl+Enter` / `Esc` (in the notes) | Finish / drop the edit |
 | `Ctrl`/`Shift`+click a commit | Compare it with the selected commit |
 | Double-click a changed file | Open that version |
 | Middle-click a tab | Close it |
@@ -243,6 +247,7 @@ Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses 
 | `lib/git/` | Models and the git CLI wrapper and parsers |
 | `lib/graph/lanes.dart` | Lane assignment for the commit graph |
 | `lib/tickets/` | Ticket model, the stores (files in `.tickets/`, GitHub, Jira) and the Jira rich-text converter |
+| `lib/notes/` | `TODO.md`: splitting Markdown into the pieces that are edited, and saving the file |
 | `lib/secrets.dart` | Where API tokens are kept: Windows Credential Manager, the Linux keyring, or the settings file |
 | `lib/repo_controller.dart` | Per-repo state: log, refs, selection, diff loading |
 | `lib/syntax.dart` | The colors of code in diffs: which language a file is, and what each part of a line is |
