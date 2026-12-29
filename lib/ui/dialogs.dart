@@ -203,15 +203,19 @@ class _ProgressDialogState extends State<_ProgressDialog> {
           setState(() => _code = code);
           // Auto-close on success after a short moment, like TortoiseGit's option.
           if (code == 0) {
-            Timer(const Duration(milliseconds: 900), () {
-              if (mounted) Navigator.pop(context, code);
-            });
+            Timer(const Duration(milliseconds: 900), _close);
           }
         })
         .catchError((Object e) {
           _add('$e');
           if (mounted) setState(() => _code = -1);
         });
+  }
+
+  /// Closes the dialog once. It stays mounted while it fades out, so when Close is pressed just before the timer
+  /// fires, a second pop would remove the page underneath and leave the window black.
+  void _close() {
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.pop(context, _code);
   }
 
   void _add(String l) {
@@ -259,7 +263,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
           ),
         ),
       ),
-      actions: [if (done) FilledButton(onPressed: () => Navigator.pop(context, _code), child: const Text('Close'))],
+      actions: [if (done) FilledButton(onPressed: _close, child: const Text('Close'))],
     );
   }
 }
