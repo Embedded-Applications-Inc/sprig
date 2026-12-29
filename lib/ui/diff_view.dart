@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../git/models.dart';
@@ -7,6 +8,8 @@ import 'theme.dart';
 
 const _rowH = 19.0;
 const _gutter = 44.0;
+const _textGap = 6.0; // between the line number and the text, side by side
+const _minSide = 100.0;
 
 /// A changed span inside a line: [start, end) is the part that differs from its pair.
 typedef _Span = (int, int);
@@ -86,7 +89,13 @@ String _detab(String s) => s.replaceAll('\t', '    ');
 class DiffView extends StatefulWidget {
   final FileDiff diff;
   final bool sideBySide;
-  const DiffView({super.key, required this.diff, this.sideBySide = false});
+
+  /// The part of the width that the left side gets when [sideBySide].
+  final double split;
+
+  /// Called while the divider is dragged, and with `done` when it is let go or put back in the middle.
+  final void Function(double split, {required bool done})? onSplit;
+  const DiffView({super.key, required this.diff, this.sideBySide = false, this.split = 0.5, this.onSplit});
 
   @override
   State<DiffView> createState() => _DiffViewState();
@@ -95,9 +104,16 @@ class DiffView extends StatefulWidget {
 class _DiffViewState extends State<DiffView> {
   final _v = ScrollController();
   final _h = ScrollController();
+  final _hSides = ScrollController(); // side by side, where the offset moves the text by hand
+
+  /// Lets the list keep its place when switching between unified and side by side.
+  final _listKey = GlobalKey();
   late List<_Row> _rows;
   late Map<int, _Span> _spans;
   double _charW = 7.5;
+
+  /// Where the divider is being dragged to. The pointer can move more than once before the next build.
+  double _dragX = 0;
 
   @override
   void initState() {
@@ -129,6 +145,7 @@ class _DiffViewState extends State<DiffView> {
   void dispose() {
     _v.dispose();
     _h.dispose();
+    _hSides.dispose();
     super.dispose();
   }
 
@@ -153,13 +170,8 @@ class _DiffViewState extends State<DiffView> {
 
     return LayoutBuilder(
       builder: (context, c) {
-        final double contentW;
-        if (widget.sideBySide) {
-          final half = math.max((c.maxWidth - 1) / 2, _gutter + textW + 16);
-          contentW = half * 2 + 1;
-        } else {
-          contentW = math.max(c.maxWidth, _gutter * 2 + 16 + textW);
-        }
+        if (widget.sideBySide) return _sideBySide(c.biggest, textW, colors);
+        final contentW = math.max(c.maxWidth, _gutter * 2 + 16 + textW);
         return Scrollbar(
           controller: _h,
           notificationPredicate: (n) => n.depth == 1,
@@ -171,11 +183,12 @@ class _DiffViewState extends State<DiffView> {
               child: SizedBox(
                 width: contentW,
                 child: SelectionArea(
+                  key: _listKey,
                   child: ListView.builder(
                     controller: _v,
                     itemExtent: _rowH,
-                    itemCount: widget.sideBySide ? _rows.length : lines.length,
-                    itemBuilder: (context, i) => widget.sideBySide ? _sideRow(_rows[i], colors, contentW) : _unifiedRow(lines[i], _spans[i], colors),
+                    itemCount: lines.length,
+                    itemBuilder: (context, i) => _unifiedRow(lines[i], _spans[i], colors),
                   ),
                 ),
               ),
@@ -185,6 +198,76 @@ class _DiffViewState extends State<DiffView> {
       },
     );
   }
+
+  /// Both versions next to each other. Each side shows its own part of the lines; scrolling sideways moves the text
+  /// of both, and the line numbers and the divider stay where they are.
+  Widget _sideBySide(Size size, double textW, _DiffColors colors) {
+    final minSide = math.min(_minSide, size.width / 2);
+    final leftW = (size.width * widget.split).clamp(minSide, size.width - minSide);
+    final rightW = size.width - leftW;
+    double splitAt(double x) => x.clamp(minSide, size.width - minSide) / size.width;
+    // How far the text has to move for the end of the longest line to show on the narrower side.
+    final range = math.max(0.0, textW + _gutter + _textGap - math.min(leftW, rightW));
+    return Stack(
+      children: [
+        Scrollbar(
+          controller: _hSides,
+          notificationPredicate: (n) => n.depth == 1,
+          child: Scrollbar(
+            controller: _v,
+            child: SingleChildScrollView(
+              controller: _hSides,
+              scrollDirection: Axis.horizontal,
+              // The list itself stays in view: it is moved back by as much as it is scrolled, and the rows move their text.
+              child: SizedBox(
+                width: size.width + range,
+                child: _shifted(
+                  range,
+                  1,
+                  Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      width: size.width,
+                      height: size.height,
+                      child: SelectionArea(
+                        key: _listKey,
+                        child: ListView.builder(
+                          controller: _v,
+                          itemExtent: _rowH,
+                          itemCount: _rows.length,
+                          itemBuilder: (context, i) => _sideRow(_rows[i], colors, leftW, rightW, textW, range),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: leftW - _SplitHandle.width / 2,
+          top: 0,
+          bottom: 0,
+          width: _SplitHandle.width,
+          child: _SplitHandle(
+            color: colors.divider,
+            onStart: () => _dragX = leftW,
+            onDrag: (dx) => widget.onSplit?.call(splitAt(_dragX += dx), done: false),
+            onDone: () => widget.onSplit?.call(splitAt(_dragX), done: true),
+            onReset: () => widget.onSplit?.call(0.5, done: true),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Moves [child] sideways by [factor] times the horizontal scroll offset.
+  Widget _shifted(double range, double factor, Widget child) => ListenableBuilder(
+    listenable: _hSides,
+    child: child,
+    builder: (_, child) => Transform.translate(offset: Offset(_hSides.hasClients ? _hSides.offset.clamp(0.0, range) * factor : 0, 0), child: child),
+  );
 
   Widget _num(int? n, _DiffColors c) => SizedBox(
     width: _gutter,
@@ -263,7 +346,7 @@ class _DiffViewState extends State<DiffView> {
     );
   }
 
-  Widget _sideRow(_Row r, _DiffColors c, double width) {
+  Widget _sideRow(_Row r, _DiffColors c, double leftW, double rightW, double textW, double range) {
     if (r.full != null) return _header(r.full!, c);
     Widget side(DiffLine? l, _Span? span, bool left) {
       Color? bg;
@@ -274,28 +357,77 @@ class _DiffViewState extends State<DiffView> {
       } else if (l.kind == DiffLineKind.removed) {
         bg = c.remBg;
       }
-      return Expanded(
-        child: Container(
-          color: bg,
-          child: l == null
-              ? null
-              : Row(
-                  children: [
-                    _num(left ? l.oldNo : l.newNo, c),
-                    const SizedBox(width: 6),
-                    Expanded(child: _text(l, span, c)),
-                  ],
-                ),
-        ),
+      return Container(
+        width: left ? leftW : rightW,
+        color: bg,
+        child: l == null
+            ? null
+            : Row(
+                children: [
+                  _num(left ? l.oldNo : l.newNo, c),
+                  const SizedBox(width: _textGap),
+                  Expanded(
+                    child: ClipRect(
+                      child: _shifted(
+                        range,
+                        -1,
+                        OverflowBox(alignment: Alignment.centerLeft, minWidth: 0, maxWidth: textW, child: _text(l, span, c)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
       );
     }
 
-    return Row(
-      children: [
-        side(r.left, r.leftSpan, true),
-        Container(width: 1, color: c.divider),
-        side(r.right, r.rightSpan, false),
-      ],
+    return Row(children: [side(r.left, r.leftSpan, true), side(r.right, r.rightSpan, false)]);
+  }
+}
+
+/// The divider between the two versions: drag it to make one side wider, double-click it to make them even.
+class _SplitHandle extends StatefulWidget {
+  static const width = 9.0;
+
+  final Color color;
+  final VoidCallback onStart;
+  final void Function(double dx) onDrag;
+  final VoidCallback onDone;
+  final VoidCallback onReset;
+  const _SplitHandle({required this.color, required this.onStart, required this.onDrag, required this.onDone, required this.onReset});
+
+  @override
+  State<_SplitHandle> createState() => _SplitHandleState();
+}
+
+class _SplitHandleState extends State<_SplitHandle> {
+  bool _hover = false;
+  bool _drag = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _hover || _drag;
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        key: const ValueKey('diff divider'),
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragStart: (_) {
+          widget.onStart();
+          setState(() => _drag = true);
+        },
+        onHorizontalDragUpdate: (d) => widget.onDrag(d.delta.dx),
+        onHorizontalDragEnd: (_) {
+          setState(() => _drag = false);
+          widget.onDone();
+        },
+        onDoubleTap: widget.onReset,
+        child: Center(
+          child: Container(width: active ? 3 : 1, color: active ? Theme.of(context).colorScheme.primary : widget.color),
+        ),
+      ),
     );
   }
 }

@@ -63,6 +63,9 @@ class _RepoPageState extends State<RepoPage> {
   late final _ticketSearch = TextEditingController(text: c.ticketFilter.text);
   final _ticketSearchFocus = FocusNode();
 
+  /// Lets the diff keep its scroll position when it moves in and out of full view.
+  final _diffKey = GlobalKey();
+
   RepoController get c => widget.c;
 
   @override
@@ -80,6 +83,7 @@ class _RepoPageState extends State<RepoPage> {
       listenable: c,
       builder: (context, _) {
         final actions = RepoActions(context, c);
+        final full = c.diffFull && !c.showTickets;
         return Shortcuts(
           shortcuts: {
             const SingleActivator(LogicalKeyboardKey.f5): const RefreshIntent(),
@@ -99,7 +103,7 @@ class _RepoPageState extends State<RepoPage> {
             actions: {
               RefreshIntent: CallbackAction<RefreshIntent>(onInvoke: (_) => _refresh()),
               ShowTicketsIntent: CallbackAction<ShowTicketsIntent>(onInvoke: (i) => _show(tickets: i.show)),
-              SearchIntent: CallbackAction<SearchIntent>(onInvoke: (_) => (c.showTickets ? _ticketSearchFocus : _searchFocus).requestFocus()),
+              SearchIntent: CallbackAction<SearchIntent>(onInvoke: (_) => _focusSearch()),
               CommitIntent: CallbackAction<CommitIntent>(onInvoke: (_) => actions.commit()),
               PushIntent: CallbackAction<PushIntent>(onInvoke: (_) => actions.push()),
               PullIntent: CallbackAction<PullIntent>(onInvoke: (_) => actions.pull()),
@@ -107,51 +111,59 @@ class _RepoPageState extends State<RepoPage> {
             },
             child: FocusScope(
               autofocus: true,
-              child: Column(
+              child: Stack(
                 children: [
-                  _toolbar(context, actions),
-                  const Divider(),
-                  if (c.state.operation != null) _operationBanner(context, actions),
-                  Expanded(
-                    child: SplitPane(
-                      axis: Axis.horizontal,
-                      initial: 0.17,
-                      minFirst: 160,
-                      minSecond: 500,
-                      // Both modes stay built, so the log keeps its scroll position and pane sizes while the tickets are shown.
-                      first: IndexedStack(
-                        index: c.showTickets ? 1 : 0,
-                        sizing: StackFit.expand,
-                        children: [
-                          Sidebar(c: c, maxRows: widget.sidebarMaxRows),
-                          TicketsSidebar(c: c),
-                        ],
-                      ),
-                      second: IndexedStack(
-                        index: c.showTickets ? 1 : 0,
-                        children: [
-                          SplitPane(
-                            axis: Axis.vertical,
-                            initial: 0.52,
-                            minFirst: 120,
-                            minSecond: 160,
-                            first: CommitList(c: c),
-                            second: SplitPane(
-                              axis: Axis.horizontal,
-                              initial: 0.36,
-                              minFirst: 260,
-                              minSecond: 300,
-                              first: DetailsPanel(c: c),
-                              second: DiffPane(c: c),
+                  Offstage(
+                    offstage: full,
+                    child: Column(
+                      children: [
+                        _toolbar(context, actions),
+                        const Divider(),
+                        if (c.state.operation != null) _operationBanner(context, actions),
+                        Expanded(
+                          child: SplitPane(
+                            axis: Axis.horizontal,
+                            initial: 0.17,
+                            minFirst: 160,
+                            minSecond: 500,
+                            // Both modes stay built, so the log keeps its scroll position and pane sizes while the tickets are shown.
+                            first: IndexedStack(
+                              index: c.showTickets ? 1 : 0,
+                              sizing: StackFit.expand,
+                              children: [
+                                Sidebar(c: c, maxRows: widget.sidebarMaxRows),
+                                TicketsSidebar(c: c),
+                              ],
+                            ),
+                            second: IndexedStack(
+                              index: c.showTickets ? 1 : 0,
+                              children: [
+                                SplitPane(
+                                  axis: Axis.vertical,
+                                  initial: 0.52,
+                                  minFirst: 120,
+                                  minSecond: 160,
+                                  first: CommitList(c: c),
+                                  second: SplitPane(
+                                    axis: Axis.horizontal,
+                                    initial: 0.36,
+                                    minFirst: 260,
+                                    minSecond: 300,
+                                    first: DetailsPanel(c: c),
+                                    second: full ? const SizedBox() : DiffPane(key: _diffKey, c: c),
+                                  ),
+                                ),
+                                TicketsView(c: c),
+                              ],
                             ),
                           ),
-                          TicketsView(c: c),
-                        ],
-                      ),
+                        ),
+                        const Divider(),
+                        _statusBar(context),
+                      ],
                     ),
                   ),
-                  const Divider(),
-                  _statusBar(context),
+                  if (full) _fullDiff(),
                 ],
               ),
             ),
@@ -159,6 +171,24 @@ class _RepoPageState extends State<RepoPage> {
         );
       },
     );
+  }
+
+  /// The diff over the whole page. It has its own focus scope, so that closing it gives the focus back.
+  Widget _fullDiff() => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () => c.setDiffFull(false),
+      const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => c.stepFile(-1),
+      const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => c.stepFile(1),
+    },
+    child: FocusScope(
+      autofocus: true,
+      child: DiffPane(key: _diffKey, c: c),
+    ),
+  );
+
+  void _focusSearch() {
+    c.setDiffFull(false);
+    (c.showTickets ? _ticketSearchFocus : _searchFocus).requestFocus();
   }
 
   void _show({required bool tickets}) {

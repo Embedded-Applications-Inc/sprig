@@ -302,21 +302,18 @@ class _WorkTreeHeader extends StatelessWidget {
   }
 }
 
-/// Right side of the bottom area: the diff for the selected file.
-class DiffPane extends StatefulWidget {
+/// Right side of the bottom area: the diff for the selected file. In full view ([RepoController.diffFull]) it fills
+/// the page and has buttons to step through the changed files.
+class DiffPane extends StatelessWidget {
   final RepoController c;
   const DiffPane({super.key, required this.c});
 
   @override
-  State<DiffPane> createState() => _DiffPaneState();
-}
+  Widget build(BuildContext context) => ListenableBuilder(listenable: c.diffSettings, builder: _build);
 
-class _DiffPaneState extends State<DiffPane> {
-  bool _sideBySide = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.c;
+  Widget _build(BuildContext context, Widget? _) {
+    final settings = c.diffSettings;
+    final full = c.diffFull;
     final scheme = Theme.of(context).colorScheme;
     final f = c.selectedFile;
     return Column(
@@ -328,6 +325,20 @@ class _DiffPaneState extends State<DiffPane> {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(
               children: [
+                if (full) ...[
+                  IconButton(
+                    tooltip: 'Previous file (Alt+↑)',
+                    icon: const Icon(Icons.keyboard_arrow_up, size: 20),
+                    onPressed: c.canStepFile(-1) ? () => c.stepFile(-1) : null,
+                  ),
+                  IconButton(
+                    tooltip: 'Next file (Alt+↓)',
+                    icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+                    onPressed: c.canStepFile(1) ? () => c.stepFile(1) : null,
+                  ),
+                  if (f != null) Text('${c.selectedFileIndex + 1} of ${c.files.length}', style: TextStyle(fontSize: 12.5, color: scheme.outline)),
+                  const SizedBox(width: 12),
+                ],
                 if (f != null) ...[
                   StatusBadge(changeStyle(f.kind)),
                   const SizedBox(width: 8),
@@ -352,8 +363,8 @@ class _DiffPaneState extends State<DiffPane> {
                     ButtonSegment(value: false, icon: Icon(Icons.view_agenda_outlined, size: 16), tooltip: 'Unified'),
                     ButtonSegment(value: true, icon: Icon(Icons.vertical_split_outlined, size: 16), tooltip: 'Side by side'),
                   ],
-                  selected: {_sideBySide},
-                  onSelectionChanged: (s) => setState(() => _sideBySide = s.first),
+                  selected: {settings.sideBySide},
+                  onSelectionChanged: (s) => settings.sideBySide = s.first,
                 ),
                 const SizedBox(width: 6),
                 if (f != null)
@@ -374,6 +385,11 @@ class _DiffPaneState extends State<DiffPane> {
                   selectedIcon: const Icon(Icons.unfold_less, size: 18),
                   onPressed: f == null ? null : c.toggleWholeFile,
                 ),
+                IconButton(
+                  tooltip: full ? 'Back to the log (Esc)' : 'Full view: use the whole page, and step through the changed files',
+                  icon: Icon(full ? Icons.close_fullscreen : Icons.open_in_full, size: 17),
+                  onPressed: full || f != null ? () => c.setDiffFull(!full) : null,
+                ),
               ],
             ),
           ),
@@ -389,7 +405,12 @@ class _DiffPaneState extends State<DiffPane> {
               ? Center(
                   child: Text('Binary file — no text diff', style: TextStyle(color: scheme.outline)),
                 )
-              : DiffView(diff: c.diff, sideBySide: _sideBySide),
+              : DiffView(
+                  diff: c.diff,
+                  sideBySide: settings.sideBySide,
+                  split: settings.split,
+                  onSplit: (v, {required done}) => settings.setSplit(v, save: done),
+                ),
         ),
       ],
     );
