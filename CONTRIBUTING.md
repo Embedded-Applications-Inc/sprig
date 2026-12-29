@@ -53,7 +53,7 @@ For anything large, open an issue first so we can agree on the approach before y
    flutter test
    ```
 
-   Pull requests don't run these automatically, so please run them yourself.
+   A pull request also runs these on Linux and Windows and builds the packages, unless it only changes documentation.
 
 ### Commit messages
 

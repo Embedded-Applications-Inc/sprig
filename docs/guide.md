@@ -65,6 +65,8 @@ flutter build linux --release   # binary in build/linux/x64/release/bundle/sprig
 
 GitHub can build the packages for you. When a `v*` tag is pushed, the **Release packages** workflow (`.github/workflows/release.yml`) builds the Windows installer and zip and the Linux package, checks that each one installs and starts, and attaches them to the tag's release, or to a new draft with the tag's notes if there is none. To build a tag again, open **Actions > Release packages > Run workflow** and enter it.
 
+The same workflow builds the packages as a check for every pull request and every merge to `main`, without attaching them to a release; they can be downloaded from the run's page. The **Tests** workflow (`.github/workflows/tests.yml`) runs `flutter analyze` and `flutter test` at the same times, on Linux and Windows. Changes to documentation alone start neither.
+
 To build them yourself: each is built on the platform it targets (Flutter can't cross-compile). From the repo root, run `build.cmd` on Windows or `./build.sh` on Linux; each runs that platform's packaging script below.
 
 **Linux x64:**
