@@ -11,6 +11,7 @@ import 'git/repository.dart';
 import 'graph/lanes.dart';
 import 'release/config.dart';
 import 'secrets.dart';
+import 'syntax.dart';
 import 'tickets/config.dart';
 import 'tickets/filter.dart';
 import 'tickets/github.dart';
@@ -150,6 +151,17 @@ class RepoController extends ChangeNotifier {
 
   int _selToken = 0;
   int _diffToken = 0;
+
+  /// The colors of the code in [diff], null when its language isn't known. The view starts it.
+  SyntaxColorer? syntax;
+
+  void _setDiff(FileDiff d, [SyntaxColorer? colorer]) {
+    diff = d;
+    // The view stops listening to the old one when it is rebuilt.
+    syntax?.dispose();
+    syntax = colorer;
+  }
+
   StreamSubscription<FileSystemEvent>? _watch;
   Timer? _debounce;
   bool _disposed = false;
@@ -257,6 +269,8 @@ class RepoController extends ChangeNotifier {
     _watch?.cancel();
     _debounce?.cancel();
     _pathSearch?.cancel();
+    _diffToken++;
+    syntax?.dispose();
     super.dispose();
   }
 
@@ -508,7 +522,7 @@ class RepoController extends ChangeNotifier {
     if (!keepFile) {
       files = [];
       selectedFile = null;
-      diff = FileDiff.empty;
+      _setDiff(FileDiff.empty);
     }
     filesLoading = true;
     _notify();
@@ -546,7 +560,7 @@ class RepoController extends ChangeNotifier {
     final token = ++_diffToken;
     selectedFile = f;
     if (f == null) {
-      diff = FileDiff.empty;
+      _setDiff(FileDiff.empty);
       diffLoading = false;
       _notify();
       return;
@@ -554,21 +568,24 @@ class RepoController extends ChangeNotifier {
     diffLoading = true;
     _notify();
     try {
-      final ctx = wholeFile ? 100000 : 3;
-      final FileDiff d;
+      final Future<FileDiff> Function(int context) load;
       if (comparing) {
         final (from, to) = compareRange;
-        d = await repo.diffFile(from, to, f, context: ctx);
+        load = (n) => repo.diffFile(from, to, f, context: n);
       } else if (selectedId == workTreeId) {
-        d = await repo.workingFileDiff(f, context: ctx);
+        load = (n) => repo.workingFileDiff(f, context: n);
       } else {
-        d = await repo.commitFileDiff(selectedCommit!, f, context: ctx);
+        final commit = selectedCommit!;
+        load = (n) => repo.commitFileDiff(commit, f, context: n);
       }
+      final whole = wholeFile;
+      final d = await load(whole ? 100000 : 3);
       if (token != _diffToken) return;
-      diff = d;
+      final language = d.isBinary ? null : syntaxLanguageOf(f.path);
+      _setDiff(d, language == null ? null : SyntaxColorer(language, () async => whole ? d : await load(SyntaxColorer.context)));
     } on GitException catch (e) {
       if (token != _diffToken) return;
-      diff = FileDiff([DiffLine(DiffLineKind.meta, e.message)]);
+      _setDiff(FileDiff([DiffLine(DiffLineKind.meta, e.message)]));
     } finally {
       if (token == _diffToken) {
         diffLoading = false;

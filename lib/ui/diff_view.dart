@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../git/models.dart';
+import '../syntax.dart';
 import 'theme.dart';
 
 const _rowH = 19.0;
@@ -90,12 +91,15 @@ class DiffView extends StatefulWidget {
   final FileDiff diff;
   final bool sideBySide;
 
+  /// Gives the colors of the code; null to leave it plain.
+  final SyntaxColorer? syntax;
+
   /// The part of the width that the left side gets when [sideBySide].
   final double split;
 
   /// Called while the divider is dragged, and with `done` when it is let go or put back in the middle.
   final void Function(double split, {required bool done})? onSplit;
-  const DiffView({super.key, required this.diff, this.sideBySide = false, this.split = 0.5, this.onSplit});
+  const DiffView({super.key, required this.diff, this.syntax, this.sideBySide = false, this.split = 0.5, this.onSplit});
 
   @override
   State<DiffView> createState() => _DiffViewState();
@@ -119,6 +123,7 @@ class _DiffViewState extends State<DiffView> {
   void initState() {
     super.initState();
     _compute();
+    _listen();
     final tp = TextPainter(
       text: const TextSpan(text: 'MMMMMMMMMM', style: monoStyle),
       textDirection: TextDirection.ltr,
@@ -133,6 +138,10 @@ class _DiffViewState extends State<DiffView> {
       _compute();
       if (old.diff != widget.diff && _v.hasClients) _v.jumpTo(0);
     }
+    if (old.syntax != widget.syntax) {
+      old.syntax?.removeListener(_colored);
+      _listen();
+    }
   }
 
   void _compute() {
@@ -141,8 +150,15 @@ class _DiffViewState extends State<DiffView> {
     _spans = r.$2;
   }
 
+  void _listen() => widget.syntax
+    ?..addListener(_colored)
+    ..start();
+
+  void _colored() => setState(() {});
+
   @override
   void dispose() {
+    widget.syntax?.removeListener(_colored);
     _v.dispose();
     _h.dispose();
     _hSides.dispose();
@@ -159,7 +175,7 @@ class _DiffViewState extends State<DiffView> {
         child: Text('No changes to show', style: TextStyle(color: scheme.outline)),
       );
     }
-    final colors = _DiffColors(dark, scheme);
+    final colors = DiffColors(dark, scheme);
     var maxLen = 0;
     for (final l in lines) {
       final n = l.text.length + '\t'.allMatches(l.text).length * 3;
@@ -201,7 +217,7 @@ class _DiffViewState extends State<DiffView> {
 
   /// Both versions next to each other. Each side shows its own part of the lines; scrolling sideways moves the text
   /// of both, and the line numbers and the divider stay where they are.
-  Widget _sideBySide(Size size, double textW, _DiffColors colors) {
+  Widget _sideBySide(Size size, double textW, DiffColors colors) {
     final minSide = math.min(_minSide, size.width / 2);
     final leftW = (size.width * widget.split).clamp(minSide, size.width - minSide);
     final rightW = size.width - leftW;
@@ -269,7 +285,7 @@ class _DiffViewState extends State<DiffView> {
     builder: (_, child) => Transform.translate(offset: Offset(_hSides.hasClients ? _hSides.offset.clamp(0.0, range) * factor : 0, 0), child: child),
   );
 
-  Widget _num(int? n, _DiffColors c) => SizedBox(
+  Widget _num(int? n, DiffColors c) => SizedBox(
     width: _gutter,
     child: Padding(
       padding: const EdgeInsets.only(right: 8),
@@ -281,30 +297,38 @@ class _DiffViewState extends State<DiffView> {
     ),
   );
 
-  Widget _text(DiffLine l, _Span? span, _DiffColors c) {
+  Widget _text(DiffLine l, _Span? span, DiffColors c) {
     final t = l.text;
-    if (span == null) {
+    final parts = widget.syntax?[l] ?? const [];
+    if (span == null && parts.isEmpty) {
       return Text(_detab(t), style: monoStyle, softWrap: false, overflow: TextOverflow.clip);
     }
     final hl = l.kind == DiffLineKind.added ? c.addWord : c.remWord;
-    return Text.rich(
-      TextSpan(
-        style: monoStyle,
-        children: [
-          TextSpan(text: _detab(t.substring(0, span.$1))),
+    final (from, to) = span ?? (t.length, t.length);
+    // The changed span has a background of its own, so a part that goes past either end of it is cut there.
+    final spans = <TextSpan>[];
+    var at = 0;
+    for (final (end, what) in [...parts, (t.length, Syntax.plain)]) {
+      while (at < end) {
+        final changed = at >= from && at < to;
+        final cut = math.min(end, changed ? to : (at < from ? from : end));
+        spans.add(
           TextSpan(
-            text: _detab(t.substring(span.$1, span.$2)),
-            style: TextStyle(backgroundColor: hl),
+            text: _detab(t.substring(at, cut)),
+            style: TextStyle(color: (changed ? c.syntaxChanged : c.syntax)[what], backgroundColor: changed ? hl : null),
           ),
-          TextSpan(text: _detab(t.substring(span.$2))),
-        ],
-      ),
+        );
+        at = cut;
+      }
+    }
+    return Text.rich(
+      TextSpan(style: monoStyle, children: spans),
       softWrap: false,
       overflow: TextOverflow.clip,
     );
   }
 
-  Widget _header(DiffLine l, _DiffColors c) {
+  Widget _header(DiffLine l, DiffColors c) {
     final isHunk = l.kind == DiffLineKind.hunkHeader;
     return Container(
       color: isHunk ? c.hunkBg : null,
@@ -318,7 +342,7 @@ class _DiffViewState extends State<DiffView> {
     );
   }
 
-  Widget _unifiedRow(DiffLine l, _Span? span, _DiffColors c) {
+  Widget _unifiedRow(DiffLine l, _Span? span, DiffColors c) {
     if (l.kind == DiffLineKind.hunkHeader || l.kind == DiffLineKind.meta) return _header(l, c);
     final bg = switch (l.kind) {
       DiffLineKind.added => c.addBg,
@@ -346,7 +370,7 @@ class _DiffViewState extends State<DiffView> {
     );
   }
 
-  Widget _sideRow(_Row r, _DiffColors c, double leftW, double rightW, double textW, double range) {
+  Widget _sideRow(_Row r, DiffColors c, double leftW, double rightW, double textW, double range) {
     if (r.full != null) return _header(r.full!, c);
     Widget side(DiffLine? l, _Span? span, bool left) {
       Color? bg;
@@ -432,13 +456,16 @@ class _SplitHandleState extends State<_SplitHandle> {
   }
 }
 
-class _DiffColors {
+class DiffColors {
   final Color addBg, remBg, addWord, remWord, hunkBg, hunkFg, lineNo, emptyBg, divider;
-  _DiffColors(bool dark, ColorScheme s)
-    : addBg = dark ? const Color(0x2A34C17B) : const Color(0xFFE6F7EC),
+  final Map<Syntax, Color> syntax, syntaxChanged;
+  DiffColors(bool dark, ColorScheme s)
+    : syntax = syntaxColors(dark ? Brightness.dark : Brightness.light),
+      syntaxChanged = syntaxColors(dark ? Brightness.dark : Brightness.light, changed: true),
+      addBg = dark ? const Color(0x2A34C17B) : const Color(0xFFE6F7EC),
       remBg = dark ? const Color(0x2AFF6B6B) : const Color(0xFFFDECEC),
-      addWord = dark ? const Color(0x6634C17B) : const Color(0xFFABEBC0),
-      remWord = dark ? const Color(0x66FF6B6B) : const Color(0xFFF8B9B9),
+      addWord = dark ? const Color(0x4834C17B) : const Color(0xFFABEBC0),
+      remWord = dark ? const Color(0x48FF6B6B) : const Color(0xFFF8B9B9),
       hunkBg = s.primary.withValues(alpha: dark ? 0.12 : 0.07),
       hunkFg = s.primary,
       lineNo = s.outline,

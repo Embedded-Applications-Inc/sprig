@@ -379,6 +379,13 @@ class DiffPane extends StatelessWidget {
                     ),
                   ),
                 IconButton(
+                  tooltip: settings.syntax ? 'Turn syntax colors off' : 'Turn syntax colors on',
+                  isSelected: settings.syntax,
+                  icon: const Icon(Icons.palette_outlined, size: 18),
+                  selectedIcon: const Icon(Icons.palette, size: 18),
+                  onPressed: () => settings.syntax = !settings.syntax,
+                ),
+                IconButton(
                   tooltip: c.wholeFile ? 'Show changes only' : 'Show whole file',
                   isSelected: c.wholeFile,
                   icon: const Icon(Icons.unfold_more, size: 18),
@@ -407,6 +414,7 @@ class DiffPane extends StatelessWidget {
                 )
               : DiffView(
                   diff: c.diff,
+                  syntax: settings.syntax ? c.syntax : null,
                   sideBySide: settings.sideBySide,
                   split: settings.split,
                   onSplit: (v, {required done}) => settings.setSplit(v, save: done),

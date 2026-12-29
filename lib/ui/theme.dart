@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../git/models.dart';
+import '../syntax.dart';
 
 const graphPalette = <Color>[
   Color(0xFF4C8DFF), // blue
@@ -34,6 +35,65 @@ ThemeData buildTheme(Brightness b) {
 }
 
 const monoStyle = TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['DejaVu Sans Mono', 'Consolas', 'Menlo'], fontSize: 12.5, height: 1.35);
+
+/// The colors of code in diffs: those of VS Code, made lighter or darker where needed to be readable on the background
+/// of an added or removed line, and more so for the [changed] part in it, whose background is stronger
+/// (test/syntax_test.dart checks the contrast). Plain text has the usual color.
+Map<Syntax, Color> syntaxColors(Brightness b, {bool changed = false}) => switch ((b, changed)) {
+  (Brightness.dark, false) => _dark,
+  (Brightness.dark, true) => _darkChanged,
+  (Brightness.light, false) => _light,
+  (Brightness.light, true) => _lightChanged,
+};
+
+const _dark = <Syntax, Color>{
+  Syntax.keyword: Color(0xFF569CD6),
+  Syntax.control: Color(0xFFC586C0),
+  Syntax.type: Color(0xFF4EC9B0),
+  Syntax.function: Color(0xFFDCDCAA),
+  Syntax.string: Color(0xFFCE9178),
+  Syntax.escape: Color(0xFFD7BA7D),
+  Syntax.number: Color(0xFFB5CEA8),
+  Syntax.comment: Color(0xFF6FA059),
+  Syntax.meta: Color(0xFFC586C0),
+  Syntax.property: Color(0xFF9CDCFE),
+};
+const _darkChanged = <Syntax, Color>{
+  Syntax.keyword: Color(0xFFA0C7E8),
+  Syntax.control: Color(0xFFDCB6D9),
+  Syntax.type: Color(0xFF6FD3BF),
+  Syntax.function: Color(0xFFDCDCAA),
+  Syntax.string: Color(0xFFE0BAAB),
+  Syntax.escape: Color(0xFFDABF86),
+  Syntax.number: Color(0xFFB5CEA8),
+  Syntax.comment: Color(0xFFADCAA0),
+  Syntax.meta: Color(0xFFDCB6D9),
+  Syntax.property: Color(0xFF9CDCFE),
+};
+const _light = <Syntax, Color>{
+  Syntax.keyword: Color(0xFF0000FF),
+  Syntax.control: Color(0xFFAF00DB),
+  Syntax.type: Color(0xFF23748C),
+  Syntax.function: Color(0xFF795E26),
+  Syntax.string: Color(0xFFA31515),
+  Syntax.escape: Color(0xFFAF4F0A),
+  Syntax.number: Color(0xFF087B50),
+  Syntax.comment: Color(0xFF007E00),
+  Syntax.meta: Color(0xFFAF00DB),
+  Syntax.property: Color(0xFF001080),
+};
+const _lightChanged = <Syntax, Color>{
+  Syntax.keyword: Color(0xFF0000FF),
+  Syntax.control: Color(0xFF8B00AE),
+  Syntax.type: Color(0xFF1B5A6D),
+  Syntax.function: Color(0xFF665020),
+  Syntax.string: Color(0xFFA31515),
+  Syntax.escape: Color(0xFF873D07),
+  Syntax.number: Color(0xFF065E3E),
+  Syntax.comment: Color(0xFF006100),
+  Syntax.meta: Color(0xFF8B00AE),
+  Syntax.property: Color(0xFF001080),
+};
 
 class ChangeStyle {
   final String letter;
