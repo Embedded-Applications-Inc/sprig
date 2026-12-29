@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sprig/git/repository.dart';
 import 'package:sprig/notes/markdown_blocks.dart';
 import 'package:sprig/notes/notes_file.dart';
@@ -115,7 +116,7 @@ void main() {
 
     test('line endings, also mixed ones, and the byte order mark are kept', () {
       file().writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode('# Größe\r\n\r\n- a\r\n- b\n- c')]);
-      final f = NotesFile(dir.path);
+      final f = NotesFile.of(dir.path);
       expect(f.read(), '# Größe\n\n- a\n- b\n- c');
       f.save('# Größe\n\n- a\n- new\n- b\n- c');
       expect(file().readAsBytesSync(), [0xEF, 0xBB, 0xBF, ...utf8.encode('# Größe\r\n\r\n- a\r\n- new\r\n- b\n- c')]);
@@ -129,7 +130,7 @@ void main() {
     });
 
     test('a change by another program is not overwritten unasked', () {
-      final f = NotesFile(dir.path)..read();
+      final f = NotesFile.of(dir.path)..read();
       expect(f.exists, isFalse);
       file().writeAsStringSync('theirs');
       expect(() => f.save('mine'), throwsA(isA<NotesChangedException>()));
@@ -142,23 +143,37 @@ void main() {
 
     test('a file in another encoding is refused, and another spelling is found', () {
       file('todo.md').writeAsBytesSync([0xFF, 0xFE, 0x41, 0x00]);
-      final f = NotesFile(dir.path);
+      final f = NotesFile.of(dir.path);
       expect(f.read, throwsFormatException);
       expect(f.exists, isFalse);
       expect(f.name.toLowerCase(), 'todo.md');
       expect(dir.listSync(), hasLength(1));
+    });
+
+    test('the nearest notes above a repository are found, not its own', () {
+      final repo = Directory(p.join(dir.path, 'group', 'repo'))..createSync(recursive: true);
+      File(p.join(repo.path, 'TODO.md')).writeAsStringSync('own');
+      file().writeAsStringSync('far');
+      expect(NotesFile.findAbove(repo.path), file().path);
+      final near = File(p.join(dir.path, 'group', 'TODO.md'))..writeAsStringSync('near');
+      expect(NotesFile.findAbove(repo.path), near.path);
     });
   });
 
   group('window', () {
     late Directory dir;
     late RepoController c;
-    File file() => File(p.join(dir.path, 'TODO.md'));
+
+    /// The repository is a folder in [dir], so that notes above it stay in the test's own folder.
+    String repoPath() => p.join(dir.path, 'repo');
+    File file() => File(p.join(repoPath(), 'TODO.md'));
     String saved() => file().readAsStringSync();
 
     setUp(() {
       dir = Directory.systemTemp.createTempSync('sprig_notes');
-      c = RepoController(GitRepository(dir.path));
+      Directory(repoPath()).createSync();
+      c = RepoController(GitRepository(repoPath()));
+      SharedPreferences.setMockInitialValues({});
     });
     tearDown(() {
       c.dispose();
@@ -320,6 +335,90 @@ void main() {
       await tap(tester, find.text('Save mine'));
       expect(saved(), '- mine\n');
       expect(find.textContaining('changed by another program'), findsNothing);
+    });
+
+    testWidgets('notes in a folder above are offered, remembered, and can be left again', (tester) async {
+      final shared = File(p.join(dir.path, 'TODO.md'))..writeAsStringSync('- shared\n');
+      await open(tester);
+      expect(find.text('shared'), findsNothing);
+      await tap(tester, find.text('Use this file'));
+      expect(find.text('in ${dir.path}'), findsOneWidget);
+      await tap(tester, find.text('shared'));
+      await tester.enterText(find.byType(TextField), '- edited');
+      await tester.runAsync(() => tester.tap(find.text('Close')));
+      await tester.pumpAndSettle();
+      expect(shared.readAsStringSync(), '- edited\n');
+      expect(file().existsSync(), isFalse);
+
+      await tap(tester, find.text('open'));
+      expect(find.text('edited'), findsOneWidget);
+      await tap(tester, find.byTooltip('Which file to use'));
+      await tap(tester, find.text('Use this repository\'s own TODO.md'));
+      expect(find.text('edited'), findsNothing);
+      expect(find.text('Use this file'), findsOneWidget);
+      await tester.runAsync(() async {
+        while (c.loading) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      });
+    });
+
+    testWidgets('the repository\'s own notes come first, and any file can be chosen', (tester) async {
+      File(p.join(dir.path, 'TODO.md')).writeAsStringSync('- shared\n');
+      final other = File(p.join(dir.path, 'plans.md'))..writeAsStringSync('- planned\n');
+      const picker = MethodChannel('plugins.flutter.io/file_selector');
+      String? picked = other.path;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(picker, (call) async => picked == null ? null : [picked]);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(picker, null));
+      Future<void> choose() async {
+        await tap(tester, find.byTooltip('Which file to use'));
+        await tap(tester, find.text('Choose file…'));
+      }
+
+      await open(tester, '- own\n');
+      expect(find.text('own'), findsOneWidget);
+      expect(find.text('Use this file'), findsNothing);
+
+      // An edit in progress goes into the file it was made in.
+      await tap(tester, find.text('own'));
+      await tester.enterText(find.byType(TextField), '- own, edited');
+      await choose();
+      expect(find.text('planned'), findsOneWidget);
+      expect(saved(), '- own, edited\n');
+      expect(other.readAsStringSync(), '- planned\n');
+      expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.undo)).onPressed, isNull);
+
+      picked = null; // cancelled
+      await choose();
+      expect(find.text('planned'), findsOneWidget);
+      picked = file().path; // choosing the repository's own file is the same as going back to it
+      await choose();
+      expect(find.text('own, edited'), findsOneWidget);
+      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+    });
+
+    testWidgets('changes that could not be saved keep their file open', (tester) async {
+      File(p.join(dir.path, 'TODO.md')).writeAsStringSync('- shared\n');
+      SharedPreferences.setMockInitialValues({'notesFile:${repoPath()}': p.join(dir.path, 'TODO.md')});
+      await open(tester);
+      await tap(tester, find.text('shared'));
+      await tester.enterText(find.byType(TextField), '- mine');
+      File(p.join(dir.path, 'TODO.md')).writeAsStringSync('- theirs\n');
+      await tap(tester, find.byTooltip('Which file to use'));
+      await tap(tester, find.text('Use this repository\'s own TODO.md'));
+      expect(find.textContaining('changed by another program'), findsOneWidget);
+      expect(find.text('mine'), findsOneWidget);
+    });
+
+    testWidgets('a chosen file that is gone says where it was', (tester) async {
+      final gone = p.join(dir.path, 'gone', 'TODO.md');
+      SharedPreferences.setMockInitialValues({'notesFile:${repoPath()}': gone});
+      await open(tester);
+      expect(find.textContaining('There is no file at $gone'), findsOneWidget);
+      await tap(tester, find.text('Add item'));
+      await tester.enterText(find.byType(TextField), '- [ ] x');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(find.textContaining('Can\'t save TODO.md'), findsOneWidget);
     });
 
     testWidgets('typing in a long file stays quick', (tester) async {

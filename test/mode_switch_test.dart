@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sprig/git/models.dart';
 import 'package:sprig/git/repository.dart';
 import 'package:sprig/repo_controller.dart';
@@ -166,6 +167,7 @@ void main() {
     });
 
     testWidgets('the notes open in both modes, with the button or Ctrl+3', (tester) async {
+      SharedPreferences.setMockInitialValues({});
       await pump(tester);
       await ctrl(tester, LogicalKeyboardKey.digit3);
       expect(find.byType(NotesDialog), findsOneWidget);

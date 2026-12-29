@@ -9,7 +9,7 @@ class NotesChangedException implements Exception {
   const NotesChangedException();
 }
 
-/// `TODO.md` in the root of a repository. Its text is given out with `\n` line breaks; saving keeps the line endings
+/// A Markdown file with notes, usually `TODO.md` in the root of a repository. Its text is given out with `\n` line breaks; saving keeps the line endings
 /// and byte order mark the file has.
 class NotesFile {
   static const defaultName = 'TODO.md';
@@ -20,19 +20,37 @@ class NotesFile {
   /// The file's bytes as last read or written; null when there was no file.
   Uint8List? _bytes;
 
-  NotesFile(String repoPath) : _file = _find(repoPath);
+  /// The file at [path], which need not exist yet.
+  NotesFile(String path) : _file = File(path);
 
-  String get name => p.basename(_file.path);
+  /// The repository's own notes.
+  NotesFile.of(String repoPath) : this(_find(repoPath) ?? p.join(repoPath, defaultName));
+
+  String get path => _file.path;
+  String get name => p.basename(path);
   bool get exists => _bytes != null;
 
-  /// An existing file may be spelled `todo.md`, which is another file where names are case-sensitive.
-  static File _find(String repoPath) {
-    final usual = File(p.join(repoPath, defaultName));
-    if (usual.existsSync()) return usual;
-    for (final e in Directory(repoPath).listSync()) {
-      if (e is File && p.basename(e.path).toLowerCase() == defaultName.toLowerCase()) return e;
+  /// The notes in the nearest folder above [repoPath] that has some, for projects of several repositories; null if none has.
+  static String? findAbove(String repoPath) {
+    for (var folder = p.dirname(p.absolute(repoPath)); ; folder = p.dirname(folder)) {
+      final found = _find(folder);
+      if (found != null) return found;
+      if (p.dirname(folder) == folder) return null;
     }
-    return usual;
+  }
+
+  /// The notes in [folder]. They may be spelled `todo.md`, which is another file where names are case-sensitive.
+  static String? _find(String folder) {
+    final usual = p.join(folder, defaultName);
+    if (File(usual).existsSync()) return usual;
+    try {
+      for (final e in Directory(folder).listSync()) {
+        if (e is File && p.basename(e.path).toLowerCase() == defaultName.toLowerCase()) return e.path;
+      }
+    } on FileSystemException {
+      // A folder that can't be listed has no notes to offer.
+    }
+    return null;
   }
 
   Uint8List? _readBytes() => _file.existsSync() ? _file.readAsBytesSync() : null;
