@@ -50,6 +50,12 @@ jobs:
           git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
 
+      - name: Give git a name and email
+        # As on any computer that commits are made on; a test makes one.
+        run: |
+          git config --global user.name Tests
+          git config --global user.email tests@example.com
+
       - name: Analyze
         run: flutter analyze
 
