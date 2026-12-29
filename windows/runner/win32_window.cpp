@@ -263,6 +263,13 @@ void Win32Window::SetChildContent(HWND content) {
   SetParent(content, window_handle_);
   RECT frame = GetClientArea();
 
+  // Flutter starts out with the scale of the primary monitor, and only takes
+  // over the one of the monitor it is on together with a change of size.
+  if (FlutterDesktopGetDpiForHWND(window_handle_) !=
+      FlutterDesktopGetDpiForHWND(nullptr)) {
+    MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
+               frame.bottom - frame.top + 1, false);
+  }
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
