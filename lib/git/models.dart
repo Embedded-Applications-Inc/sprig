@@ -36,6 +36,17 @@ GitRef? syncedRemote(GitRef r, Iterable<GitRef> refs) {
 }
 
 /// The line of a branch's tooltip that explains its cloud icon, or null for a ref without one.
+/// Whether a push may replace commits on the remote.
+enum PushForce {
+  none,
+
+  /// Only if the remote is still where it was at the last fetch (`--force-with-lease`).
+  withLease,
+
+  /// Whatever is there (`--force`).
+  always,
+}
+
 /// Git knows where a remote branch is only from the last fetch, so the text says so.
 String? cloudNote(GitRef r, {String? syncedWith}) {
   if (syncedWith != null) return 'In sync with $syncedWith, as of the last fetch';

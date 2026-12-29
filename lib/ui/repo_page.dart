@@ -6,6 +6,7 @@ import '../repo_controller.dart';
 import 'actions.dart';
 import 'commit_list.dart';
 import 'details_panel.dart';
+import 'menus.dart';
 import 'release_dialog.dart';
 import 'sidebar.dart';
 import 'split.dart';
@@ -199,17 +200,21 @@ class _RepoPageState extends State<RepoPage> {
     final branchWidth = c.showTickets ? (winW - 700).clamp(100.0, 320.0) : (winW - (compact ? 900 : 1370)).clamp(100.0, compact ? 200.0 : 320.0);
     final branch = c.state.currentBranch ?? 'detached @ ${c.state.headHash.isEmpty ? '—' : c.state.headHash.substring(0, 7)}';
     final refreshing = c.loading || (c.showTickets && c.ticketsLoading);
-    Widget tool(IconData icon, String label, String tip, VoidCallback? onTap, {int? badge}) => Tooltip(
+    // [menu] holds the button's less common variants, shown on right-click.
+    Widget tool(IconData icon, String label, String tip, VoidCallback? onTap, {int? badge, List<MenuAction>? menu}) => Tooltip(
       message: tip,
-      child: TextButton(
-        onPressed: busy ? null : onTap,
-        style: TextButton.styleFrom(minimumSize: const Size(40, 40), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Badge(isLabelVisible: badge != null && badge > 0, label: Text('${badge ?? 0}'), child: Icon(icon, size: 19)),
-            if (!compact) ...[const SizedBox(width: 6), Text(label)],
-          ],
+      child: GestureDetector(
+        onSecondaryTapUp: busy || menu == null ? null : (d) => showActionMenu(context, d.globalPosition, menu),
+        child: TextButton(
+          onPressed: busy ? null : onTap,
+          style: TextButton.styleFrom(minimumSize: const Size(40, 40), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Badge(isLabelVisible: badge != null && badge > 0, label: Text('${badge ?? 0}'), child: Icon(icon, size: 19)),
+              if (!compact) ...[const SizedBox(width: 6), Text(label)],
+            ],
+          ),
         ),
       ),
     );
@@ -258,9 +263,23 @@ class _RepoPageState extends State<RepoPage> {
           else ...[
             tool(Icons.sync, 'Fetch', 'Fetch all remotes (Ctrl+Shift+T)', actions.fetch),
             tool(Icons.download, 'Pull', 'Pull from upstream (Ctrl+T)', actions.pull, badge: b?.behind),
-            tool(Icons.upload, 'Push', 'Push current branch (Ctrl+Shift+K)', actions.push, badge: b?.ahead),
+            tool(
+              Icons.upload,
+              'Push',
+              'Push current branch (Ctrl+Shift+K)\nRight-click to force push',
+              actions.push,
+              badge: b?.ahead,
+              menu: forcePushMenu(actions),
+            ),
             const VerticalDivider(indent: 12, endIndent: 12),
-            tool(Icons.check_circle_outline, 'Commit', 'Commit changes (Ctrl+K)', actions.commit, badge: c.workingChanges.length),
+            tool(
+              Icons.check_circle_outline,
+              'Commit',
+              'Commit changes (Ctrl+K)\nRight-click to amend the last commit',
+              actions.commit,
+              badge: c.workingChanges.length,
+              menu: [MenuAction('Amend last commit…', icon: Icons.edit_outlined, onTap: () => actions.commit(amend: true))],
+            ),
             tool(Icons.inventory_2_outlined, 'Stash', 'Stash local changes', actions.stash),
             tool(Icons.call_split, 'Branch', 'Create a branch at HEAD', () => actions.createBranch('HEAD', c.state.currentBranch ?? 'HEAD')),
           ],

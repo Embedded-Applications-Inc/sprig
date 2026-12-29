@@ -268,18 +268,25 @@ class _ProgressDialogState extends State<_ProgressDialog> {
   }
 }
 
+/// What the commit dialog did. [rewrotePushed]: it amended a commit that the upstream branch already has.
+typedef CommitResult = ({bool push, bool amended, bool rewrotePushed});
+
 /// Commit dialog: pick files, write a message, optionally amend.
 class CommitDialog extends StatefulWidget {
   final GitRepository repo;
   final List<FileChange> files;
   final String? branch;
-  const CommitDialog({super.key, required this.repo, required this.files, this.branch});
 
-  /// Returns true when a commit was made; `push` is true if the user picked Commit & Push.
-  static Future<(bool, bool)?> show(BuildContext context, GitRepository repo, List<FileChange> files, String? branch) => showDialog<(bool, bool)>(
-    context: context,
-    builder: (_) => CommitDialog(repo: repo, files: files, branch: branch),
-  );
+  /// Starts out amending the last commit, with no files picked so that at first only its message changes.
+  final bool amend;
+  const CommitDialog({super.key, required this.repo, required this.files, this.branch, this.amend = false});
+
+  /// Returns null if no commit was made; `push` is true if the user picked Commit & Push.
+  static Future<CommitResult?> show(BuildContext context, GitRepository repo, List<FileChange> files, String? branch, {bool amend = false}) =>
+      showDialog<CommitResult>(
+        context: context,
+        builder: (_) => CommitDialog(repo: repo, files: files, branch: branch, amend: amend),
+      );
 
   @override
   State<CommitDialog> createState() => _CommitDialogState();
@@ -287,19 +294,31 @@ class CommitDialog extends StatefulWidget {
 
 class _CommitDialogState extends State<CommitDialog> {
   final _msg = TextEditingController();
-  late final Set<String> _checked = {for (final f in widget.files) f.path};
+  late final Set<String> _checked = {
+    if (!widget.amend)
+      for (final f in widget.files) f.path,
+  };
   bool _amend = false;
+  bool _pushed = false; // the commit being amended is on the upstream branch
   bool _busy = false;
   String? _error;
   String _savedMsg = '';
 
   bool get _canCommit => !_busy && _msg.text.trim().isNotEmpty && (_checked.isNotEmpty || _amend);
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.amend) _toggleAmend(true);
+  }
+
   Future<void> _toggleAmend(bool v) async {
     setState(() => _amend = v);
     if (v) {
       _savedMsg = _msg.text;
-      final last = await widget.repo.lastCommitMessage();
+      final (last, pushed) = await (widget.repo.lastCommitMessage(), widget.repo.headIsPushed()).wait;
+      if (!mounted || !_amend) return;
+      _pushed = pushed;
       if (_msg.text.trim().isEmpty || _msg.text == _savedMsg) _msg.text = last;
     } else {
       _msg.text = _savedMsg;
@@ -314,8 +333,9 @@ class _CommitDialogState extends State<CommitDialog> {
     });
     try {
       final files = widget.files.where((f) => _checked.contains(f.path)).toList();
+      final rewrotePushed = _amend && await widget.repo.headIsPushed();
       await widget.repo.commit(_msg.text.trim(), files, amend: _amend);
-      if (mounted) Navigator.pop(context, (true, push));
+      if (mounted) Navigator.pop<CommitResult>(context, (push: push, amended: _amend, rewrotePushed: rewrotePushed));
     } on GitException catch (e) {
       setState(() {
         _busy = false;
@@ -363,20 +383,30 @@ class _CommitDialogState extends State<CommitDialog> {
                 children: [
                   Checkbox(
                     tristate: true,
-                    value: all ? true : (_checked.isEmpty ? false : null),
-                    onChanged: (_) => setState(() {
-                      if (all) {
-                        _checked.clear();
-                      } else {
-                        _checked.addAll(widget.files.map((f) => f.path));
-                      }
-                    }),
+                    value: _checked.isEmpty ? false : (all ? true : null),
+                    onChanged: widget.files.isEmpty
+                        ? null
+                        : (_) => setState(() {
+                            if (all) {
+                              _checked.clear();
+                            } else {
+                              _checked.addAll(widget.files.map((f) => f.path));
+                            }
+                          }),
                   ),
                   Text('${_checked.length} of ${widget.files.length} files selected', style: TextStyle(color: scheme.outline)),
                   const Spacer(),
                   FilterChip(label: const Text('Amend last commit'), selected: _amend, onSelected: _busy ? null : _toggleAmend),
                 ],
               ),
+              if (_amend && _pushed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'The last commit has already been pushed. Amending it replaces it, so the next push has to be a force push.',
+                    style: TextStyle(color: scheme.error, fontSize: 12.5),
+                  ),
+                ),
               const Divider(),
               Expanded(
                 child: ListView.builder(
@@ -419,7 +449,7 @@ class _CommitDialogState extends State<CommitDialog> {
         ),
         actions: [
           TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('Cancel')),
-          OutlinedButton(onPressed: _canCommit ? () => _commit(true) : null, child: const Text('Commit & Push')),
+          OutlinedButton(onPressed: _canCommit ? () => _commit(true) : null, child: Text(_amend ? 'Amend & Push' : 'Commit & Push')),
           FilledButton.icon(
             onPressed: _canCommit ? () => _commit(false) : null,
             icon: _busy ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check, size: 18),

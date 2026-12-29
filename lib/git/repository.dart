@@ -733,6 +733,16 @@ class GitRepository {
 
   // ---------------------------------------------------------------- writing
 
+  /// Whether the upstream branch already has the current commit, so that amending it needs a force push.
+  Future<bool> headIsPushed() async {
+    try {
+      await run(['merge-base', '--is-ancestor', 'HEAD', '@{upstream}']);
+      return true;
+    } on GitException {
+      return false; // Not there, or there is no upstream.
+    }
+  }
+
   Future<void> commit(String message, List<FileChange> files, {bool amend = false}) async {
     final paths = <String>{
       for (final f in files) ...[f.path, if (f.oldPath != null) f.oldPath!],
@@ -741,6 +751,8 @@ class GitRepository {
     await run([
       'commit',
       if (amend) '--amend',
+      // Without files only the message changes, even if something is staged.
+      if (amend && paths.isEmpty) '--only',
       '-F',
       '-',
       if (paths.isNotEmpty) ...['--', ...paths],
@@ -933,13 +945,15 @@ class GitRepository {
   Future<int> pull(void Function(String) onLine, {bool rebase = false}) =>
       stream(['pull', '--progress', rebase ? '--rebase' : '--no-rebase'], onLine);
 
-  Future<int> push(void Function(String) onLine, {String? setUpstreamRemote, String? branch, bool force = false, bool tags = false}) => stream([
-    'push',
-    '--progress',
-    if (force) '--force-with-lease',
-    if (tags) '--follow-tags',
-    if (setUpstreamRemote != null && branch != null) ...['-u', setUpstreamRemote, branch],
-  ], onLine);
+  Future<int> push(void Function(String) onLine, {String? setUpstreamRemote, String? branch, PushForce force = PushForce.none, bool tags = false}) =>
+      stream([
+        'push',
+        '--progress',
+        if (force == PushForce.withLease) '--force-with-lease',
+        if (force == PushForce.always) '--force',
+        if (tags) '--follow-tags',
+        if (setUpstreamRemote != null && branch != null) ...['-u', setUpstreamRemote, branch],
+      ], onLine);
 
   Future<int> pushTag(String tag, String remote, void Function(String) onLine) => stream(['push', '--progress', remote, 'refs/tags/$tag'], onLine);
 }
