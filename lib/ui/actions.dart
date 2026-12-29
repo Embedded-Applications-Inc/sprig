@@ -331,18 +331,24 @@ class RepoActions {
     await c.runOp('Continuing ${op.toLowerCase()}', () => c.repo.continueOperation(op), success: 'Continued');
   }
 
-  Future<void> commit() async {
+  /// Opens the commit dialog. With [amend] it starts out changing the last commit, which needs no local changes.
+  Future<void> commit({bool amend = false}) async {
     await c.refresh();
     if (!context.mounted) return;
-    if (c.workingChanges.isEmpty) {
+    if (amend && c.state.headHash.isEmpty) {
+      c.onMessage?.call('No commit to amend yet', isError: true);
+      return;
+    }
+    if (!amend && c.workingChanges.isEmpty) {
       c.onMessage?.call('Nothing to commit — working tree clean');
       return;
     }
-    final r = await CommitDialog.show(context, c.repo, c.workingChanges, c.state.currentBranch);
+    final r = await CommitDialog.show(context, c.repo, c.workingChanges, c.state.currentBranch, amend: amend);
     await c.refresh(selectHead: true);
-    if (r != null && r.$1) {
-      c.onMessage?.call('Committed');
-      if (r.$2 && context.mounted) await push();
+    if (r != null) {
+      c.onMessage?.call(r.amended ? 'Amended' : 'Committed');
+      // The remote has the commit from before the amend, so it would refuse a normal push.
+      if (r.push && context.mounted) await push(force: r.rewrotePushed ? PushForce.withLease : PushForce.none);
     }
   }
 
@@ -374,7 +380,7 @@ class RepoActions {
     await c.refresh();
   }
 
-  Future<void> push({bool force = false}) async {
+  Future<void> push({PushForce force = PushForce.none}) async {
     if (c.refs.isEmpty) await c.refresh();
     if (!context.mounted) return;
     final b = c.currentBranchRef;
@@ -389,16 +395,16 @@ class RepoActions {
       }
       setUpstream = remote;
     }
-    if (force &&
-        context.mounted &&
-        !await confirm(
-          context,
-          'Force push',
-          'Force-push "${b.name}"? Remote commits not in your branch will be lost (uses --force-with-lease).',
-          action: 'Force push',
-          danger: true,
-        )) {
-      return;
+    if (force != PushForce.none && context.mounted) {
+      final lease = force == PushForce.withLease;
+      final lost = b.behind == 0
+          ? 'Commits on the remote that aren\'t in your branch will be lost.'
+          : '${b.upstream} has ${b.behind} commit${b.behind == 1 ? '' : 's'} not in your branch, which will be lost there.';
+      final safety = lease
+          ? 'If someone has pushed since your last fetch, nothing is overwritten and the push fails (--force-with-lease).'
+          : 'This also overwrites anything pushed since your last fetch, without telling you (--force). "With lease" is safer.';
+      final title = lease ? 'Force push with lease' : 'Force push';
+      if (!await confirm(context, title, 'Force-push "${b.name}"? $lost\n\n$safety', action: 'Force push', danger: true)) return;
     }
     if (!context.mounted) return;
     await runWithProgress(context, 'Push ${b.name}', (l) => c.repo.push(l, setUpstreamRemote: setUpstream, branch: b.name, force: force));

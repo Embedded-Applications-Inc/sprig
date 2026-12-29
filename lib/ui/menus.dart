@@ -91,6 +91,7 @@ List<MenuAction> commitMenu(RepoActions a, RepoController c, Commit commit, {Str
     if (!isHead && c.state.headHash.isNotEmpty)
       MenuAction('Compare with HEAD', icon: Icons.compare_arrows, onTap: () => c.setCompare(c.state.headHash)),
     const MenuAction.divider(),
+    if (isHead) MenuAction('Amend commit…', icon: Icons.edit_outlined, onTap: () => a.commit(amend: true)),
     MenuAction('Checkout', icon: Icons.login, onTap: isHead && cur != null ? null : () => a.checkoutCommit(commit)),
     MenuAction('Create branch here…', icon: Icons.call_split, onTap: () => a.createBranch(commit.hash, label)),
     MenuAction('Create tag here…', icon: Icons.sell_outlined, onTap: () => a.createTag(commit.hash, label)),
@@ -105,6 +106,22 @@ List<MenuAction> commitMenu(RepoActions a, RepoController c, Commit commit, {Str
     MenuAction('Copy message', icon: Icons.notes, onTap: () => a.copyMessage(commit)),
   ];
 }
+
+/// The two ways to force-push the current branch, the safer one first.
+List<MenuAction> forcePushMenu(RepoActions a, {bool enabled = true}) => [
+  MenuAction(
+    'Force push with lease…',
+    icon: Icons.upload,
+    danger: true,
+    onTap: enabled ? () => a.push(force: PushForce.withLease) : null,
+  ),
+  MenuAction(
+    'Force push…',
+    icon: Icons.upload,
+    danger: true,
+    onTap: enabled ? () => a.push(force: PushForce.always) : null,
+  ),
+];
 
 List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
   final cur = c.state.currentBranch;
@@ -123,7 +140,7 @@ List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
         MenuAction('Rebase ${cur ?? 'HEAD'} onto ${r.name}', icon: Icons.low_priority, onTap: isCur || cur == null ? null : () => a.rebase(r.name)),
         const MenuAction.divider(),
         MenuAction('Push', icon: Icons.upload, onTap: isCur ? () => a.push() : null),
-        MenuAction('Force push…', icon: Icons.upload, danger: true, onTap: isCur ? () => a.push(force: true) : null),
+        ...forcePushMenu(a, enabled: isCur),
         MenuAction('Show only this branch in log', icon: Icons.filter_center_focus, onTap: () => c.showOnly({r.fullName})),
         MenuAction(
           'Add to log view',
