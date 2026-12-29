@@ -8,6 +8,7 @@ class DiffSettings extends ChangeNotifier {
   final SharedPreferences? prefs;
   DiffSettings([this.prefs])
     : _sideBySide = prefs?.getBool('diffSideBySide') ?? false,
+      _syntax = prefs?.getBool('diffSyntax') ?? true,
       _split = (prefs?.getDouble('diffSplit') ?? evenSplit).clamp(0.0, 1.0);
 
   bool _sideBySide;
@@ -16,6 +17,16 @@ class DiffSettings extends ChangeNotifier {
     if (v == _sideBySide) return;
     _sideBySide = v;
     prefs?.setBool('diffSideBySide', v);
+    notifyListeners();
+  }
+
+  /// Whether code is colored by its syntax.
+  bool _syntax;
+  bool get syntax => _syntax;
+  set syntax(bool v) {
+    if (v == _syntax) return;
+    _syntax = v;
+    prefs?.setBool('diffSyntax', v);
     notifyListeners();
   }
 

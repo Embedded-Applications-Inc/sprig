@@ -7,7 +7,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 - **Log view with a commit graph**: lanes are colour-coded, merges have hollow nodes, and HEAD has a halo. Branch, remote and tag badges appear inline. A local branch that matches its upstream shows as one badge with a cloud icon, and ahead/behind counts (↑2 ↓1) are shown next to it.
 - **Uncommitted changes row** at the top of the graph, as in TortoiseGit, with an inline **Commit…** button.
 - **Three-pane layout** with draggable splitters: commit list on top, commit details and changed files bottom-left, diff bottom-right.
-- **Diff viewer**: unified or side-by-side, with word-level highlighting of changed parts, line numbers, and a "whole file" toggle. Large diffs are virtualised. Side by side, drag the divider to make one version wider, or double-click it to make them even; Sprig remembers its position and which view you used. **Full view** gives the diff the whole page and steps through the changed files.
+- **Diff viewer**: unified or side-by-side, with word-level highlighting of changed parts, line numbers, and a "whole file" toggle. Large diffs are virtualised. Side by side, drag the divider to make one version wider, or double-click it to make them even; Sprig remembers its position and which view you used. Code is colored by its syntax in about 55 languages, going by the file name; the palette button turns that off. **Full view** gives the diff the whole page and steps through the changed files.
 - **Sidebar** listing branches (the current one first), remotes (grouped), tags (newest version first) and stashes, with a filter. Click a ref to jump to its commit, double-click a branch to check it out, right-click for more actions. Click a remote's name to collapse its branches. A section longer than the row limit (15 by default; change it with the gear button in the tab bar, 0 = no limit) scrolls in its own box, with **Show all** to expand it.
 - **Release notes**: double-click a tag in the sidebar, or right-click it anywhere and choose **Release notes…**, to read the message of an annotated tag as formatted text. The arrows step to the older or newer release, and **Copy** takes the Markdown. A plain tag has no message, so the menu item is greyed out.
 - **Context menus** on commits: checkout, create branch or tag, merge, rebase, cherry-pick, revert, reset (soft/mixed/hard), copy hash or message.
@@ -243,6 +243,7 @@ Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses 
 | `lib/tickets/` | Ticket model, the stores (files in `.tickets/`, GitHub, Jira) and the Jira rich-text converter |
 | `lib/secrets.dart` | Where API tokens are kept: Windows Credential Manager, the Linux keyring, or the settings file |
 | `lib/repo_controller.dart` | Per-repo state: log, refs, selection, diff loading |
+| `lib/syntax.dart` | The colors of code in diffs: which language a file is, and what each part of a line is |
 | `lib/ui/` | Widgets: commit list, graph painter, sidebar, details, diff, dialogs, menus |
 
 Run the tests with `flutter test`. They cover the lane algorithm and parsers, plus integration tests against a real temporary repository.
