@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'collections.dart';
+import 'diff_settings.dart';
 import 'git/repository.dart';
 import 'repo_controller.dart';
 import 'secrets.dart';
@@ -97,6 +98,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// Sign-ins for ticket trackers, shared by every tab.
   late final TicketAccounts _accounts = TicketAccounts(widget.prefs, SecretStore.forPlatform(widget.prefs));
 
+  late final DiffSettings _diffSettings = DiffSettings(widget.prefs);
+
   @override
   void initState() {
     super.initState();
@@ -172,6 +175,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   RepoController _newTab(String root) {
     final c = RepoController(GitRepository(root))
+      ..diffSettings = _diffSettings
       ..onMessage = _toast
       ..accounts = _accounts
       ..otherRepos = () => {for (final t in _tabs) t.repo.path, ..._recent}.where((r) => r != root).toList();

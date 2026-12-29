@@ -7,7 +7,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 - **Log view with a commit graph**: lanes are colour-coded, merges have hollow nodes, and HEAD has a halo. Branch, remote and tag badges appear inline. A local branch that matches its upstream shows as one badge with a cloud icon, and ahead/behind counts (↑2 ↓1) are shown next to it.
 - **Uncommitted changes row** at the top of the graph, as in TortoiseGit, with an inline **Commit…** button.
 - **Three-pane layout** with draggable splitters: commit list on top, commit details and changed files bottom-left, diff bottom-right.
-- **Diff viewer**: unified or side-by-side, with word-level highlighting of changed parts, line numbers, and a "whole file" toggle. Large diffs are virtualised.
+- **Diff viewer**: unified or side-by-side, with word-level highlighting of changed parts, line numbers, and a "whole file" toggle. Large diffs are virtualised. Side by side, drag the divider to make one version wider, or double-click it to make them even; Sprig remembers its position and which view you used. **Full view** gives the diff the whole page and steps through the changed files.
 - **Sidebar** listing branches (the current one first), remotes (grouped), tags (newest version first) and stashes, with a filter. Click a ref to jump to its commit, double-click a branch to check it out, right-click for more actions. Click a remote's name to collapse its branches. A section longer than the row limit (15 by default; change it with the gear button in the tab bar, 0 = no limit) scrolls in its own box, with **Show all** to expand it.
 - **Release notes**: double-click a tag in the sidebar, or right-click it anywhere and choose **Release notes…**, to read the message of an annotated tag as formatted text. The arrows step to the older or newer release, and **Copy** takes the Markdown. A plain tag has no message, so the menu item is greyed out.
 - **Context menus** on commits: checkout, create branch or tag, merge, rebase, cherry-pick, revert, reset (soft/mixed/hard), copy hash or message.
@@ -43,6 +43,8 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 | `Ctrl+T` | Pull |
 | `Ctrl+Shift+T` | Fetch |
 | `↑ ↓ PgUp PgDn Home End` | Move through commits |
+| `Alt+↑` / `Alt+↓` (in the diff's full view) | Previous / next changed file |
+| `Esc` (in the diff's full view) | Back to the log |
 | `Ctrl+Enter` (in the commit dialog) | Commit |
 | `Ctrl`/`Shift`+click a commit | Compare it with the selected commit |
 | Double-click a changed file | Open that version |

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'diff_settings.dart';
 import 'git/credentials.dart';
 import 'git/models.dart';
 import 'git/repository.dart';
@@ -57,6 +58,9 @@ class RepoController extends ChangeNotifier {
   int? unreleased;
 
   // Tickets
+  /// How diffs are shown; the app gives every tab the same one.
+  DiffSettings diffSettings = DiffSettings();
+
   /// The sign-ins for trackers such as Jira on this computer; null means there are none.
   TicketAccounts? accounts;
 
@@ -571,6 +575,28 @@ class RepoController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  /// Whether the diff fills the page in place of the log.
+  bool diffFull = false;
+
+  void setDiffFull(bool v) {
+    if (v == diffFull) return;
+    diffFull = v;
+    _notify();
+  }
+
+  /// The place of the selected file among the changed [files], or -1.
+  int get selectedFileIndex => files.indexWhere((f) => f.path == selectedFile?.path);
+
+  /// Whether there is a changed file [by] places after the selected one (before it if negative).
+  bool canStepFile(int by) {
+    final i = selectedFileIndex;
+    return i >= 0 && i + by >= 0 && i + by < files.length;
+  }
+
+  void stepFile(int by) {
+    if (canStepFile(by)) selectFile(files[selectedFileIndex + by]);
   }
 
   void toggleWholeFile() {
