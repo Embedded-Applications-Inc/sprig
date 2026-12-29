@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <flutter_windows.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -18,8 +20,19 @@ bool FlutterWindow::OnCreate() {
 
   // The size here must match the window dimensions to avoid unnecessary surface
   // creation / destruction in the startup path.
+  const int width = frame.right - frame.left;
+  int height = frame.bottom - frame.top;
+  // Except on a monitor with another scale than the primary one: Flutter starts
+  // out with the scale of the primary monitor, and only takes over the right one
+  // together with a change of size. SetChildContent below makes that change. It
+  // has to be a single one: going to another size and back can leave the window
+  // blank, with Flutter waiting for a frame of the size in between.
+  if (FlutterDesktopGetDpiForHWND(GetHandle()) !=
+      FlutterDesktopGetDpiForHWND(nullptr)) {
+    height++;
+  }
   flutter_controller_ = std::make_unique<flutter::FlutterViewController>(
-      frame.right - frame.left, frame.bottom - frame.top, project_);
+      width, height, project_);
   // Ensure that basic setup of the controller was successful.
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
