@@ -14,7 +14,7 @@ Issues are public, so remove tokens and anything private from logs and screensho
 
 ## Set up the project
 
-You need [Git](https://git-scm.com/downloads) and [Flutter](https://docs.flutter.dev/get-started/install) 3.38 or later, with Dart 3.10.4 or later (`flutter --version` shows both). Follow Flutter's setup for desktop apps on your system. On Linux, the [guide](docs/guide.md#running) lists the packages to install.
+You need [Git](https://git-scm.com/downloads) and [Flutter](https://docs.flutter.dev/get-started/install) 3.50 or later, with Dart 3.14 or later (`flutter --version` shows both). Follow Flutter's setup for desktop apps on your system. On Linux, the [guide](docs/guide.md#running) lists the packages to install.
 
 1. [Fork the repository](https://github.com/Embedded-Applications-Inc/sprig/fork) on GitHub.
 2. Clone your fork and add this repository as `upstream`:

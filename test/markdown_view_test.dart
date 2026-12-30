@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sprig/files/file_browser.dart';
 import 'package:sprig/files/file_contents.dart';
 import 'package:sprig/files/file_tree.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Two panes with a draggable divider. [initial] is the fraction given to [first].
 class SplitPane extends StatefulWidget {

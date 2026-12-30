@@ -58,7 +58,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 
 ## Running
 
-Requirements: Flutter 3.38 or later, and `git` on your `PATH`. On Linux you also need the GTK desktop toolchain (`clang cmake ninja-build libgtk-3-dev`).
+Requirements: Flutter 3.50 or later, and `git` on your `PATH`. On Linux you also need the GTK desktop toolchain (`clang cmake ninja-build libgtk-3-dev`).
 
 ```bash
 flutter run -d linux            # or windows / macos
