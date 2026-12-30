@@ -136,6 +136,7 @@ class _FirstCommitDialogState extends State<FirstCommitDialog> {
       await widget.repo.commitAll(_message.text.trim().isEmpty ? 'Initial commit' : _message.text.trim());
       if (mounted) Navigator.pop(context, true);
     } on GitException catch (e) {
+      if (!mounted) return;
       setState(() {
         _committing = false;
         _error = e.message;

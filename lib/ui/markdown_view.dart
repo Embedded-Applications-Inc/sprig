@@ -6,6 +6,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
 import '../files/markdown_file.dart';
+import 'diagram_view.dart';
 import 'launch.dart';
 import 'theme.dart';
 
@@ -70,6 +71,7 @@ class MarkdownText extends StatelessWidget {
     inlineSyntaxes: [if (chips != null) _ChipSyntax(chips!)],
     builders: {
       for (final tag in ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) tag: _HeadingBuilder(),
+      'pre': _CodeBuilder(),
       if (chips != null) _ChipSyntax.tag: _ChipBuilder(chips!),
     },
     onTapLink: (_, link, _) {
@@ -188,6 +190,16 @@ class _NumberedList extends md.OrderedListWithCheckboxSyntax {
 
   @override
   md.Node parse(md.BlockParser parser) => _withCheckBoxes(super.parse(parser));
+}
+
+/// Draws a code block marked `mermaid` as a diagram.
+class _CodeBuilder extends MarkdownElementBuilder {
+  @override
+  Widget? wrapBlockWidget(BuildContext context, md.Element element, Widget child) {
+    final code = element.children?.firstOrNull;
+    final isDiagram = code is md.Element && code.attributes['class']?.toLowerCase() == 'language-mermaid';
+    return isDiagram ? DiagramView(source: code.textContent, code: child) : child;
+  }
 }
 
 class _CheckBox extends StatelessWidget {

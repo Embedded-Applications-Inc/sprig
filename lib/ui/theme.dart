@@ -16,8 +16,11 @@ const graphPalette = <Color>[
 
 Color laneColor(int i) => graphPalette[i % graphPalette.length];
 
+/// The color that all the others are derived from.
+const seedColor = Color(0xFF4C8DFF);
+
 ThemeData buildTheme(Brightness b) {
-  final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF4C8DFF), brightness: b);
+  final scheme = ColorScheme.fromSeed(seedColor: seedColor, brightness: b);
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
