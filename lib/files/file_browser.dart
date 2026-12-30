@@ -4,6 +4,7 @@ import '../git/repository.dart';
 import '../syntax.dart';
 import 'file_contents.dart';
 import 'file_tree.dart';
+import 'markdown_file.dart';
 
 /// The state of the Files view: the files of the checked-out branch as they are on disk, and the one that is shown.
 class FileBrowser extends ChangeNotifier {
@@ -25,6 +26,14 @@ class FileBrowser extends ChangeNotifier {
 
   /// What is in [selected]; null until it has been read.
   FileContents? contents;
+
+  /// Whether Markdown is shown as formatted text rather than as it is written.
+  bool formatted = true;
+
+  /// Whether [contents] can be shown as formatted text. It is laid out as a whole, which takes too long for a very
+  /// long file.
+  bool get canFormat => isMarkdown(selected ?? '') && (contents?.text.lines.length ?? 0) <= maxFormattedLines;
+  static const maxFormattedLines = 5000;
 
   /// The colors of the code in [contents], null when its language isn't known. The view starts it.
   SyntaxColorer? syntax;
@@ -68,6 +77,20 @@ class FileBrowser extends ChangeNotifier {
     // The same text is kept as it is, with its colors.
     if (token != _fileToken || (contents?.sameAs(read) ?? false)) return;
     _setContents(read);
+    _notify();
+  }
+
+  /// Selects the file at [path] and opens the folders it is in.
+  Future<void> reveal(String path) {
+    for (var i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+      _open.add(path.substring(0, i));
+    }
+    _rows = null;
+    return select(path);
+  }
+
+  void toggleFormatted() {
+    formatted = !formatted;
     _notify();
   }
 

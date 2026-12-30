@@ -1,10 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../files/file_browser.dart';
 import '../files/file_contents.dart';
+import '../files/markdown_file.dart';
 import '../repo_controller.dart';
 import 'actions.dart';
 import 'diff_view.dart';
+import 'markdown_view.dart';
 import 'menus.dart';
 import 'theme.dart';
 
@@ -22,6 +27,7 @@ class FileView extends StatelessWidget {
     final path = _browser.selected;
     if (path == null) return _message(context, 'Select a file');
     final settings = c.diffSettings;
+    final canFormat = _browser.canFormat;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -48,12 +54,19 @@ class FileView extends StatelessWidget {
                     },
                   ),
                 ),
+                if (canFormat)
+                  IconButton(
+                    tooltip: _browser.formatted ? 'Show the source' : 'Show formatted',
+                    isSelected: !_browser.formatted,
+                    icon: const Icon(Icons.code, size: 18),
+                    onPressed: _browser.toggleFormatted,
+                  ),
                 IconButton(
                   tooltip: settings.syntax ? 'Turn syntax colors off' : 'Turn syntax colors on',
                   isSelected: settings.syntax,
                   icon: const Icon(Icons.palette_outlined, size: 18),
                   selectedIcon: const Icon(Icons.palette, size: 18),
-                  onPressed: () => settings.syntax = !settings.syntax,
+                  onPressed: canFormat && _browser.formatted ? null : () => settings.syntax = !settings.syntax,
                 ),
               ],
             ),
@@ -71,6 +84,15 @@ class FileView extends StatelessWidget {
     void open() => RepoActions(context, c).openWorkingFile(path);
     return switch (contents.kind) {
       FileKind.text when contents.text.lines.isEmpty => _message(context, 'Empty file'),
+      FileKind.text when _browser.formatted && _browser.canFormat => MarkdownView(
+        key: ValueKey(path),
+        [for (final l in contents.text.lines) l.text].join('\n'),
+        imageFile: (link) {
+          final image = linkedPath(path, link);
+          return image != null && _browser.tree.paths.contains(image) ? File(p.join(c.repo.path, image)) : null;
+        },
+        onLink: (link) => _follow(path, link),
+      ),
       FileKind.text => DiffView(
         key: ValueKey(path),
         diff: contents.text,
@@ -85,6 +107,18 @@ class FileView extends StatelessWidget {
       FileKind.repository => _message(context, 'A submodule, or another repository inside this one'),
       FileKind.unreadable => _message(context, 'Could not read the file: ${contents.detail}'),
     };
+  }
+
+  /// Follows [link] in the file at [from]: to another file here, or in the browser.
+  void _follow(String from, String link) {
+    final path = linkedPath(from, link);
+    if (path != null && _browser.tree.paths.contains(path)) {
+      _browser.reveal(path);
+    } else if (isWebLink(link)) {
+      RepoActions.launch(link);
+    } else {
+      c.onMessage?.call('No such file here: ${path ?? link}', isError: true);
+    }
   }
 
   Widget _message(BuildContext context, String text, {VoidCallback? onOpen}) => Center(
