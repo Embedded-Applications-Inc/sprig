@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../git/models.dart';
 import '../repo_controller.dart';
-import 'markdown_lite.dart';
+import 'markdown_view.dart';
 import 'theme.dart';
 
 /// Shows the message of an annotated tag, which holds the release notes of a release made in Sprig.
@@ -65,7 +65,7 @@ class _TagNotesDialogState extends State<TagNotesDialog> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(by, style: TextStyle(fontSize: 12.5, color: scheme.outline)),
               ),
-            if (notes.text.isEmpty) Text('This tag has an empty message.', style: TextStyle(color: scheme.outline)) else MarkdownLite(notes.text),
+            if (notes.text.isEmpty) Text('This tag has an empty message.', style: TextStyle(color: scheme.outline)) else MarkdownText(notes.text),
           ],
         ),
       ),

@@ -252,6 +252,7 @@ Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses 
 | `lib/notes/` | `TODO.md`: splitting Markdown into the pieces that are edited, and saving the file |
 | `lib/secrets.dart` | Where API tokens are kept: Windows Credential Manager, the Linux keyring, or the settings file |
 | `lib/repo_controller.dart` | Per-repo state: log, refs, selection, diff loading |
+| `lib/ui/markdown_view.dart` | Markdown as formatted text, for files, tickets, release notes and notes |
 | `lib/syntax.dart` | The colors of code in diffs: which language a file is, and what each part of a line is |
 | `lib/ui/` | Widgets: commit list, graph painter, sidebar, details, diff, dialogs, menus |
 

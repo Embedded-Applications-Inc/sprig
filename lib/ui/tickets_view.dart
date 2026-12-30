@@ -8,7 +8,6 @@ import '../tickets/models.dart';
 import 'actions.dart';
 import 'commit_list.dart';
 import 'dialogs.dart';
-import 'markdown_lite.dart';
 import 'menus.dart';
 import 'split.dart';
 import 'theme.dart';
@@ -387,7 +386,6 @@ class _TicketDetailState extends State<_TicketDetail> {
     final dim = TextStyle(fontSize: 12.5, color: scheme.outline);
     final branches = c.branchesFor(t);
     final onBranch = branches.any((r) => r.isCurrent);
-    InlineSpan spans(String s) => ticketSpans(c, s);
 
     Widget section(String title) => Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 8),
@@ -536,7 +534,7 @@ class _TicketDetailState extends State<_TicketDetail> {
                 else if (t.body.isEmpty)
                   Text('No description', style: dim)
                 else
-                  MarkdownLite(t.body, spans: spans),
+                  ticketMarkdown(c, t.body),
               ],
             ),
           ),
@@ -588,7 +586,7 @@ class _TicketDetailState extends State<_TicketDetail> {
                                 ),
                               ),
                               const SizedBox(height: 4),
-                              MarkdownLite(cm.body, spans: spans),
+                              ticketMarkdown(c, cm.body),
                             ],
                           ),
                         ),

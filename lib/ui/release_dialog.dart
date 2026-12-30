@@ -11,8 +11,8 @@ import '../release/notes.dart';
 import '../release/runner.dart';
 import '../release/targets.dart';
 import '../repo_controller.dart';
-import 'actions.dart';
 import 'ansi_text.dart';
+import 'launch.dart';
 import 'release_settings_dialog.dart';
 import 'theme.dart';
 
@@ -931,7 +931,7 @@ class _ReleaseDialogState extends State<ReleaseDialog> {
     final problem = target.problem ?? (await Directory(target.folder).exists() ? null : '${target.folder} doesn\'t exist yet; deploying creates it.');
     if (!mounted) return;
     setState(() => _error = problem);
-    if (problem == null) await RepoActions.launch(target.folder);
+    if (problem == null) await launch(target.folder);
   }
 
   Widget _deployStep(ColorScheme scheme) {

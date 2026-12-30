@@ -12,9 +12,9 @@ import 'diff_settings.dart';
 import 'git/repository.dart';
 import 'repo_controller.dart';
 import 'secrets.dart';
-import 'ui/actions.dart';
 import 'ui/dialogs.dart';
 import 'ui/first_commit_dialog.dart';
+import 'ui/launch.dart';
 import 'ui/menus.dart';
 import 'ui/repo_page.dart';
 import 'ui/settings_dialog.dart';
@@ -905,7 +905,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ? null
             : (d) => showActionMenu(context, d.globalPosition, [
                 // git reports the root with forward slashes; normalize for Explorer.
-                MenuAction('Open repository folder', icon: Icons.folder_open, onTap: () => RepoActions.launch(p.normalize(_tabs[i].repo.path))),
+                MenuAction('Open repository folder', icon: Icons.folder_open, onTap: () => launch(_tabs[i].repo.path)),
                 ..._tabCollectionMenu(_tabs[i], d.globalPosition),
                 const MenuAction.divider(),
                 ..._recentMenu(),

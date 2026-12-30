@@ -9,11 +9,14 @@ import 'package:sprig/files/file_contents.dart';
 import 'package:sprig/files/file_tree.dart';
 import 'package:sprig/files/markdown_file.dart';
 import 'package:sprig/git/repository.dart';
+import 'package:sprig/notes/markdown_blocks.dart';
 import 'package:sprig/repo_controller.dart';
+import 'package:sprig/tickets/models.dart';
 import 'package:sprig/ui/diff_view.dart';
 import 'package:sprig/ui/file_view.dart';
 import 'package:sprig/ui/markdown_view.dart';
 import 'package:sprig/ui/theme.dart';
+import 'package:sprig/ui/ticket_chip.dart';
 
 void main() {
   test('Markdown is known by its name', () {
@@ -127,6 +130,78 @@ void main() {
       expect(tester.getTopLeft(heading).dy, inInclusiveRange(0, 40));
       await click(tester, 'guide');
       expect(followed, ['docs/guide.md']);
+    });
+  });
+
+  group('what people write', () {
+    Future<void> show(WidgetTester tester, Widget text) => tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(body: SingleChildScrollView(child: text)),
+      ),
+    );
+
+    testWidgets('line breaks are kept, and HTML is shown as typed', (tester) async {
+      await show(tester, const MarkdownText('one\ntwo\n\n- a\n  b\n\n<details>\nlong <b>log</b>\n</details>\n\nuse <T> here'));
+      expect(find.text('one\ntwo'), findsOneWidget);
+      expect(find.text('a\nb'), findsOneWidget);
+      expect(find.text('<details>\nlong <b>log</b>\n</details>'), findsOneWidget);
+      expect(find.text('use <T> here'), findsOneWidget);
+    });
+
+    testWidgets('a check box is level with its text', (tester) async {
+      for (final isFile in [true, false]) {
+        await show(tester, MarkdownText('- [x] task\n- point', isFile: isFile));
+        final box = tester.getCenter(find.byIcon(Icons.check_box)), text = tester.getCenter(find.text('task'));
+        expect(box.dy, closeTo(text.dy, 1.5));
+        expect(box.dx, closeTo(tester.getCenter(find.text('•')).dx, 3));
+      }
+    });
+
+    testWidgets('a check box calls what it stands for now, not when it was first drawn', (tester) async {
+      final calls = <String>[];
+      await show(tester, MarkdownText('- [ ] task', onCheck: () => calls.add('before')));
+      await show(tester, MarkdownText('- [ ] task', onCheck: () => calls.add('after')));
+      await tester.tap(find.byIcon(Icons.check_box_outline_blank));
+      expect(calls, ['after']);
+    });
+
+    testWidgets('ticket ids are chips in the line, except in code', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('sprig_chips');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final c = RepoController(GitRepository(dir.path));
+      addTearDown(c.dispose);
+      Ticket ticket(String id, TicketStatus status) => Ticket(id: id, title: 'Title of $id', status: status, created: DateTime(2026));
+      void set(TicketStatus status) {
+        c.tickets = [ticket('T-1', status), ticket('T-2', TicketStatus.done)];
+        c.ticketsById = {for (final t in c.tickets) t.id: t};
+      }
+
+      set(TicketStatus.open);
+      const text = '## About T-1\n\nSee t-2, **T-1** and T-9, not `T-1` or SPRINT-1.\n\n- after T-2\n\n| a |\n| - |\n| T-1 |';
+      await show(tester, ticketMarkdown(c, text));
+      expect(tester.widgetList<TicketChip>(find.byType(TicketChip)).map((chip) => chip.label), ['T-1', 't-2', 'T-1', 'T-2', 'T-1']);
+      // The line goes on after a chip: it is all one text.
+      final line = tester.widgetList<RichText>(find.byType(RichText)).map((t) => t.text.toPlainText()).firstWhere((t) => t.startsWith('See'));
+      expect(line, 'See \uFFFC, \uFFFC and T-9, not T-1 or SPRINT-1.');
+
+      Color? color() => tester.widget<Icon>(find.descendant(of: find.byType(TicketChip).first, matching: find.byType(Icon))).color;
+      expect(color(), ticketStatusStyle(TicketStatus.open).color);
+      set(TicketStatus.done);
+      await show(tester, ticketMarkdown(c, text));
+      expect(color(), ticketStatusStyle(TicketStatus.done).color);
+
+      await tester.tap(find.byType(TicketChip).first);
+      expect(c.selectedTicket?.id, 'T-1');
+    });
+
+    testWidgets('a piece of the notes looks the same by itself', (tester) async {
+      final blocks = splitBlocks('- a\n    - [x] nested\n      more\n\n[1]: https://x.org\n');
+      expect(blocks.map((b) => b.indent), [0, 4, 0]);
+      await show(tester, Column(children: [for (final b in blocks) MarkdownText(b.alone)]));
+      expect(find.byIcon(Icons.check_box), findsOneWidget);
+      expect(find.text('nested\nmore'), findsOneWidget);
+      expect(find.text('[1]: https://x.org'), findsOneWidget);
     });
   });
 
