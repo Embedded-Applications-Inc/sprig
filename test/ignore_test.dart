@@ -16,7 +16,16 @@ void _touch(String path, [String content = 'x']) {
 void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('sprig_ignore'));
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() async {
+    for (var i = 0; ; i++) {
+      try {
+        return dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        if (i == 20) rethrow; // a git process may still be winding down
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+    }
+  });
 
   test('detects project types from marker files', () {
     _touch('${dir.path}/app/pubspec.yaml');
