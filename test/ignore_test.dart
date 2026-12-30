@@ -88,20 +88,25 @@ void main() {
       ),
     );
 
-    // Let the scans (real git processes) finish.
-    for (var i = 0; i < 20; i++) {
-      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 150)));
-      await tester.pump();
+    /// Pumps until [done] holds; the real git processes are slow when the whole suite runs.
+    Future<void> waitFor(bool Function() done) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      while (!done() && DateTime.now().isBefore(deadline)) {
+        await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
     }
+
+    // The scans.
+    await waitFor(() => find.text('Commit 3 files').evaluate().isNotEmpty && find.text('Large files (1)').evaluate().isNotEmpty);
     // .gitignore, pubspec.yaml, lib/main.dart
     expect(find.text('Commit 3 files'), findsOneWidget);
     expect(find.text('Large files (1)'), findsOneWidget);
 
     await tester.runAsync(() async => tester.tap(find.text('Commit 3 files')));
-    for (var i = 0; i < 10; i++) {
-      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 150)));
-      await tester.pump();
-    }
+    // It closes when the commit is made.
+    await waitFor(() => find.byType(FirstCommitDialog).evaluate().isEmpty);
+    expect(find.byType(FirstCommitDialog), findsNothing);
     final tracked = await tester.runAsync(() => repo.run(['ls-files']));
     expect(tracked!.trim().split('\n').toSet(), {'.gitignore', 'lib/main.dart', 'pubspec.yaml'});
     final ignore = File('${dir.path}/.gitignore').readAsStringSync();
