@@ -48,7 +48,7 @@
     }
   ],
   "instructions": [
-    "Flutter 3.38+ and Visual Studio 2022 with 'Desktop development with C++' are installed (Windows); the build script finds Flutter even when it isn't on PATH.",
+    "Flutter 3.50+ and Visual Studio 2022 with 'Desktop development with C++' are installed (Windows); the build script finds Flutter even when it isn't on PATH.",
     "Inno Setup 6.3+ is installed (Windows), for the installer: winget install JRSoftware.InnoSetup",
     "The version comes from the release tag, not from 'version:' in pubspec.yaml.",
     "flutter pub get rewrites pubspec.lock; restore it with git checkout after the build.",

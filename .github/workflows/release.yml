@@ -41,7 +41,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: 3.44.4
+  FLUTTER_VERSION: 3.50.4
   # The tag named by hand, else what was pushed
   REF: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 

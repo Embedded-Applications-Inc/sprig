@@ -586,6 +586,16 @@ class GitRepository {
     return parseDiff(out);
   }
 
+  /// The files of the checked-out branch and new ones, without those that are ignored. A submodule, or another
+  /// repository inside this one, is listed like a file.
+  Future<Set<String>> listFiles() async => parseFileList(await run(['ls-files', '-z', '--cached', '--others', '--exclude-standard']));
+
+  /// Git lists a conflicted file once for each version, and ends another repository with a slash.
+  static Set<String> parseFileList(String out) => {
+    for (final f in out.split('\x00'))
+      if (f.isNotEmpty) f.endsWith('/') ? f.substring(0, f.length - 1) : f,
+  };
+
   /// Working tree status (staged + unstaged + untracked).
   Future<List<FileChange>> status() async {
     final out = await run(['status', '--porcelain=v1', '-z', '--untracked-files=all']);

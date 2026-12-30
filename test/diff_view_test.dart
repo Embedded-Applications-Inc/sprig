@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sprig/diff_settings.dart';
 import 'package:sprig/git/models.dart';
@@ -171,7 +171,7 @@ void main() {
       expect(tester.getSize(find.byType(DiffView)).width, 1440);
       expect(tester.getSize(find.byType(DiffView)).height, greaterThan(840));
       expect(vertical().offset, 380);
-      expect(find.text('Fetch'), findsNothing);
+      expect(find.byIcon(Icons.sync), findsNothing);
       expect(find.text('1 of 3'), findsOneWidget);
 
       await tester.runAsync(() => tester.tap(find.byTooltip('Next file (Alt+↓)')));
@@ -197,7 +197,7 @@ void main() {
       await settle(tester);
       expect(c.diffFull, isFalse);
       expect(tester.getSize(find.byType(DiffView)), small);
-      expect(find.text('Fetch'), findsOneWidget);
+      expect(find.byIcon(Icons.sync), findsOneWidget);
 
       // Switching to side by side and back keeps the place too.
       vertical().jumpTo(190);

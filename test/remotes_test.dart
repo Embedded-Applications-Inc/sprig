@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sprig/git/repository.dart';
 import 'package:sprig/repo_controller.dart';
 import 'package:sprig/ui/remotes_dialog.dart';

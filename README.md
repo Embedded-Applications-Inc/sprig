@@ -26,7 +26,7 @@ Download the latest version from [Releases](https://github.com/Embedded-Applicat
 
 ## Build from source
 
-With [Flutter](https://docs.flutter.dev/get-started/install) 3.38 or later:
+With [Flutter](https://docs.flutter.dev/get-started/install) 3.50 or later:
 
 ```bash
 flutter run -d windows   # or linux

@@ -1,21 +1,22 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sprig/git/models.dart';
 import 'package:sprig/git/repository.dart';
 import 'package:sprig/repo_controller.dart';
 import 'package:sprig/tickets/filter.dart';
 import 'package:sprig/tickets/models.dart';
+import 'package:sprig/ui/files_sidebar.dart';
 import 'package:sprig/ui/notes_dialog.dart';
 import 'package:sprig/ui/repo_page.dart';
 import 'package:sprig/ui/sidebar.dart';
 import 'package:sprig/ui/theme.dart';
 import 'package:sprig/ui/tickets_sidebar.dart';
 
-/// The Git | Tickets switch: each mode has its own toolbar, left panel, shortcuts and status line.
+/// The Git | Tickets | Files switch: each mode has its own toolbar, left panel, shortcuts and status line.
 void main() {
   const old = TicketSprint(id: '1', name: 'Sprint 1', state: 'closed');
   const now = TicketSprint(id: '2', name: 'Sprint 2', state: 'active');
@@ -75,7 +76,7 @@ void main() {
       }
     });
 
-    Future<void> pump(WidgetTester tester, {double width = 1440}) async {
+    Future<void> pump(WidgetTester tester, {double width = 1600}) async {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -106,7 +107,7 @@ void main() {
 
       await tester.tap(find.text('Tickets'));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(c.showTickets, isTrue);
+      expect(c.mode, RepoMode.tickets);
       for (final s in ['Fetch', 'Pull', 'Push', 'Commit', 'Stash', 'Branch']) {
         expect(find.text(s), findsNothing, reason: s);
       }
@@ -118,13 +119,13 @@ void main() {
 
       await tester.tap(find.text('Git'));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(c.showTickets, isFalse);
+      expect(c.mode, RepoMode.git);
       expect(find.text('Fetch'), findsOneWidget);
       expect(find.byType(Sidebar), findsOneWidget);
     });
 
     testWidgets('the left panel filters the list', (tester) async {
-      c.showTickets = true;
+      c.mode = RepoMode.tickets;
       await pump(tester);
       await tester.tap(find.text('Mine'));
       await tester.pump(const Duration(milliseconds: 500));
@@ -144,7 +145,7 @@ void main() {
     testWidgets('shortcuts follow the mode', (tester) async {
       await pump(tester);
       await ctrl(tester, LogicalKeyboardKey.digit2);
-      expect(c.showTickets, isTrue);
+      expect(c.mode, RepoMode.tickets);
 
       // Ctrl+K has no button here, so it does nothing.
       await ctrl(tester, LogicalKeyboardKey.keyK);
@@ -159,17 +160,40 @@ void main() {
 
       // The search box goes away with its mode; the shortcuts must keep working, and the text must stay.
       await ctrl(tester, LogicalKeyboardKey.digit1);
-      expect(c.showTickets, isFalse);
+      expect(c.mode, RepoMode.git);
       await ctrl(tester, LogicalKeyboardKey.keyF);
       expect(tester.widget<TextField>(find.byKey(const ValueKey('log search'))).focusNode!.hasFocus, isTrue);
       await ctrl(tester, LogicalKeyboardKey.digit2);
       expect(tester.widget<TextField>(search).controller!.text, 'delta');
     });
 
-    testWidgets('the notes open in both modes, with the button or Ctrl+3', (tester) async {
-      SharedPreferences.setMockInitialValues({});
+    testWidgets('the Files mode has its own panel and filter, which does not keep the focus', (tester) async {
       await pump(tester);
       await ctrl(tester, LogicalKeyboardKey.digit3);
+      expect(c.mode, RepoMode.files);
+      expect(find.byType(FilesSidebar), findsOneWidget);
+      expect(find.byType(Sidebar), findsNothing);
+      for (final s in ['Fetch', 'Commit', 'New ticket']) {
+        expect(find.text(s), findsNothing, reason: s);
+      }
+      expect(find.text('Build'), findsOneWidget);
+      await ctrl(tester, LogicalKeyboardKey.keyK);
+      expect(find.byType(Dialog), findsNothing);
+
+      await ctrl(tester, LogicalKeyboardKey.keyF);
+      final focus = tester.widget<TextField>(find.byKey(const ValueKey('file filter'))).focusNode!;
+      expect(focus.hasFocus, isTrue);
+      await ctrl(tester, LogicalKeyboardKey.digit1);
+      expect(c.mode, RepoMode.git);
+      expect(focus.hasFocus, isFalse);
+      await ctrl(tester, LogicalKeyboardKey.digit2);
+      expect(c.mode, RepoMode.tickets);
+    });
+
+    testWidgets('the notes open in every mode, with the button or Ctrl+4', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await pump(tester);
+      await ctrl(tester, LogicalKeyboardKey.digit4);
       expect(find.byType(NotesDialog), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 500));
@@ -188,14 +212,21 @@ void main() {
         GitRef(kind: RefKind.localBranch, name: branch, fullName: 'refs/heads/$branch', target: 'abc', isCurrent: true, ahead: 12, behind: 3),
       ];
       c.scope = LogScope.current; // its button is labelled with the branch name
-      for (final tickets in [false, true]) {
-        c.showTickets = tickets;
+      for (final mode in RepoMode.values) {
+        c.mode = mode;
         for (var w = 900.0; w <= 1700; w += 50) {
           await pump(tester, width: w);
-          expect(tester.takeException(), isNull, reason: '${tickets ? 'Tickets' : 'Git'} at $w');
-          final search = tester.getSize(find.byKey(ValueKey(tickets ? 'ticket search' : 'log search'))).width;
-          if (w >= 1000) expect(search, greaterThan(100), reason: '${tickets ? 'Tickets' : 'Git'} at $w');
-          expect(find.text('Tickets'), w < 1000 ? findsNothing : findsOneWidget);
+          expect(tester.takeException(), isNull, reason: '${mode.name} at $w');
+          final box = switch (mode) {
+            RepoMode.git => 'log search',
+            RepoMode.tickets => 'ticket search',
+            RepoMode.files => 'file filter',
+          };
+          final search = tester.getSize(find.byKey(ValueKey(box))).width;
+          if (w >= 1000) expect(search, greaterThan(100), reason: '${mode.name} at $w');
+          for (final label in ['Tickets', 'Files']) {
+            expect(find.text(label), w < 1085 ? findsNothing : findsOneWidget);
+          }
         }
       }
     });

@@ -25,7 +25,8 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 - **Tabs** for multiple repositories, restored on restart. The start page (and the **+** tab button) has recent repos, Open, **Create** (`git init` in any folder; the first commit is reviewed: Sprig detects the project types — Flutter, Node, Python, C/CMake, embedded firmware, KiCad, Rust, Go, Java, .NET, Unity, LaTeX — drafts a `.gitignore`, leaves out files over 25 MB, and shows live what will be committed vs ignored) and Clone. The **+** button and a right-click anywhere on the tab line also list recently viewed repositories (most recent first; switching tabs counts as viewing), so a closed tab is one click away.
 - **Collections**: a named set of repositories that opens as a group of tabs. Drag a tab onto a collection's chip, right-click a tab and choose **Add to collection…**, or use **New collection from open tabs…** in the **+** menu. Open a collection from the **+** menu, the tab line's right-click menu or the start page. On the tab bar a group is a colored chip followed by its tabs, which a line in the same color underlines. Click the chip to hide or show the tabs. Right-click it to rename the collection, change its color, reopen repos you closed, close or ungroup the tabs, or delete the collection. Closing one tab keeps it in the collection, and groups (hidden or not) are restored on restart.
 - **Build** (toolbar button, shown for repositories with a `.release.json`): a release build (checks, version, release notes, annotated tag, build, deploy and push, one step at a time) or an incremental build (build and deploy only). The badge counts the commits since the last release. See [Releasing from Sprig](#releasing-from-sprig).
-- **Tickets** (the **Git | Tickets** switch at the left of the toolbar; the badge counts the open ones): shows the repository's tickets in place of the log, with a list and the selected ticket. The toolbar and the left panel change with the mode. Tickets are Markdown files in `.tickets/` that you commit with the code, or the issues of a GitHub repository or a Jira project. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
+- **Tickets** (the **Git | Tickets | Files** switch at the left of the toolbar; the badge counts the open ones): shows the repository's tickets in place of the log, with a list and the selected ticket. The toolbar and the left panel change with the mode. Tickets are Markdown files in `.tickets/` that you commit with the code, or the issues of a GitHub repository or a Jira project. A ticket id in a commit message is a chip that opens the ticket, **Start work** makes a branch named after it, and each ticket lists the commits and branches that mention it. See [Tickets](#tickets).
+- **Files** (the same switch): shows the files of the checked-out branch, with the folders on the left and the selected file on the right, colored by its syntax. The files are the ones on your disk, so uncommitted edits show, new files are listed and ignored ones are not; changed files have the same badge as in the log. The filter box finds files by any part of their path. Right-click a file, or use the **⋮** button above it, for its history or blame, to open it or its folder, or to copy its path. The view is read-only and is read again with the rest of the repository, such as when you come back to Sprig's window. Binary files and files over 2 MB aren't shown; **Open** opens them in their default app. Markdown files are shown as formatted text, with tables, images and links; the **<>** button shows the source. A link to another file in the repository opens it here, and a web link opens in your browser. Images on the web aren't fetched; their description is shown instead.
 - **Notes** (toolbar button): shows the `TODO.md` in the root of the repository as formatted text, for ideas and status that don't belong in a ticket. Click a check box to tick it, or a heading, list item or paragraph to edit its Markdown in place. `Enter` in a list item starts the next one, and a piece you leave blank is removed. Every finished edit is saved, and only the lines you changed are written differently. The **<>** button edits the whole file as text, which is saved when you switch back or close the window. The file is like any other in the repository: commit it to share it, and note that each branch has its own version. If several repositories share a `TODO.md` in a folder above them, Sprig offers it when the repository has none of its own; the folder button chooses any other file, or goes back to the repository's own. Sprig remembers the choice per repository on your computer.
 - **Drag and drop**: drop a folder (or a file in a repository) onto the window to open its repository in a new tab, or switch to it if it's already open.
 - **Auto-refresh** when `.git` changes or the window regains focus.
@@ -37,9 +38,9 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 | Key | Action |
 | --- | --- |
 | `F5` / `Ctrl+R` | Refresh |
-| `Ctrl+1` / `Ctrl+2` | Git / Tickets |
-| `Ctrl+3` | Notes |
-| `Ctrl+F` | Search the log, or the tickets in Tickets mode |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Git / Tickets / Files |
+| `Ctrl+4` | Notes |
+| `Ctrl+F` | Search the log or the tickets, or filter the files |
 | `Ctrl+K` | Commit |
 | `Ctrl+Shift+K` | Push |
 | `Ctrl+T` | Pull |
@@ -57,7 +58,7 @@ Everything Sprig does, in detail. For a short introduction see the [README](../R
 
 ## Running
 
-Requirements: Flutter 3.38 or later, and `git` on your `PATH`. On Linux you also need the GTK desktop toolchain (`clang cmake ninja-build libgtk-3-dev`).
+Requirements: Flutter 3.50 or later, and `git` on your `PATH`. On Linux you also need the GTK desktop toolchain (`clang cmake ninja-build libgtk-3-dev`).
 
 ```bash
 flutter run -d linux            # or windows / macos
@@ -162,7 +163,7 @@ Settings tests the key or address when you enter it (and with **Test**) by askin
 
 ## Tickets
 
-The **Git | Tickets** switch at the left of the toolbar (`Ctrl+1` and `Ctrl+2`) goes between the log and the repository's tickets. Clicking a commit or branch on a ticket also goes to the log. In Tickets mode the toolbar has **New ticket** and the ticket search, the left panel picks which tickets are listed, and the Git side of the switch counts uncommitted files. Fetch, pull, push and commit, with their shortcuts, are in Git mode. **New ticket** asks for a title, a type (task, bug or feature), an assignee (your `git config user.name` by default), labels and a description. The left panel lists tickets that are open or in progress, yours only, or all of them, and the search filters as you type.
+The **Git | Tickets | Files** switch at the left of the toolbar (`Ctrl+1` and `Ctrl+2` for the first two) goes between the log and the repository's tickets. Clicking a commit or branch on a ticket also goes to the log. In Tickets mode the toolbar has **New ticket** and the ticket search, the left panel picks which tickets are listed, and the Git side of the switch counts uncommitted files. Fetch, pull, push and commit, with their shortcuts, are in Git mode. **New ticket** asks for a title, a type (task, bug or feature), an assignee (your `git config user.name` by default), labels and a description. The left panel lists tickets that are open or in progress, yours only, or all of them, and the search filters as you type.
 
 Each ticket is one Markdown file in `.tickets/`, so tickets are committed, pushed, branched and merged with the code, read fine on the git host, and can be edited by hand:
 
@@ -247,6 +248,7 @@ Sprig runs the `git` CLI for everything (`lib/git/repository.dart`), so it uses 
 | `lib/git/` | Models and the git CLI wrapper and parsers |
 | `lib/graph/lanes.dart` | Lane assignment for the commit graph |
 | `lib/tickets/` | Ticket model, the stores (files in `.tickets/`, GitHub, Jira) and the Jira rich-text converter |
+| `lib/files/` | The Files view: the folder tree, reading a file from disk, and what is open and selected |
 | `lib/notes/` | `TODO.md`: splitting Markdown into the pieces that are edited, and saving the file |
 | `lib/secrets.dart` | Where API tokens are kept: Windows Credential Manager, the Linux keyring, or the settings file |
 | `lib/repo_controller.dart` | Per-repo state: log, refs, selection, diff loading |

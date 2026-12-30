@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'diff_settings.dart';
+import 'files/file_browser.dart';
 import 'git/credentials.dart';
 import 'git/models.dart';
 import 'git/repository.dart';
@@ -24,6 +25,9 @@ import 'tickets/store.dart';
 const workTreeId = '__worktree__';
 
 enum LogScope { current, all, chosen }
+
+/// What a repository's page shows: its log, its tickets, or its files.
+enum RepoMode { git, tickets, files }
 
 enum SearchField {
   message('Message'),
@@ -82,8 +86,10 @@ class RepoController extends ChangeNotifier {
   /// Ids that more than one local ticket has, which a merge of two branches can leave behind.
   Set<String> duplicateTicketIds = {};
 
-  /// True while the main area shows the tickets instead of the log.
-  bool showTickets = false;
+  RepoMode mode = RepoMode.git;
+
+  /// The files for [RepoMode.files]. They are listed only while they are shown.
+  late final browser = FileBrowser(repo);
 
   /// What the Tickets view lists. Read it through [TicketFilter.validFor]: its sprint may be gone.
   TicketFilter ticketFilter = const TicketFilter();
@@ -271,6 +277,7 @@ class RepoController extends ChangeNotifier {
     _pathSearch?.cancel();
     _diffToken++;
     syntax?.dispose();
+    browser.dispose();
     super.dispose();
   }
 
@@ -298,6 +305,7 @@ class RepoController extends ChangeNotifier {
           follow: followRenames,
         ),
         repo.remotes(),
+        if (mode == RepoMode.files) browser.load(),
       ]);
       state = results[0] as RepoState;
       refs = results[1] as List<GitRef>;
@@ -491,6 +499,7 @@ class RepoController extends ChangeNotifier {
 
   /// Shows only the history of [path] (null clears it), like TortoiseGit's "Show log" on a file.
   void showHistory(String? path, {bool follow = false}) {
+    mode = RepoMode.git;
     pathFilter = path;
     followRenames = follow;
     compareId = null;
@@ -661,7 +670,7 @@ class RepoController extends ChangeNotifier {
     }
     if (filter.isNotEmpty) filter = '';
     dateFrom = dateTo = null;
-    showTickets = false;
+    mode = RepoMode.git;
     select(hash);
     reveal.value = null;
     reveal.value = hash;
@@ -792,7 +801,7 @@ class RepoController extends ChangeNotifier {
       ticketsError = null;
       ticketsNeedSettings = false;
       final selected = selectedTicket;
-      if (selected != null && showTickets) unawaited(_fetchDetails(selected));
+      if (selected != null && mode == RepoMode.tickets) unawaited(_fetchDetails(selected));
     } on TicketStoreException catch (e) {
       if (token != _ticketsToken) return;
       ticketsError = e.message;
@@ -861,10 +870,11 @@ class RepoController extends ChangeNotifier {
     }
   }
 
-  void setShowTickets(bool v) {
-    showTickets = v;
+  void setMode(RepoMode m) {
+    mode = m;
     _notify();
-    if (!v || ticketStore.isLocal) return;
+    if (m == RepoMode.files) unawaited(browser.load());
+    if (m != RepoMode.tickets || ticketStore.isLocal) return;
     final selected = selectedTicket;
     if (!ticketsLoading && (_ticketsLoadedAt == null || DateTime.now().difference(_ticketsLoadedAt!) > const Duration(minutes: 1))) {
       unawaited(reloadTickets());
@@ -883,7 +893,7 @@ class RepoController extends ChangeNotifier {
   void openTicket(String id) {
     final t = ticketsById[id];
     if (t == null) return;
-    showTickets = true;
+    mode = RepoMode.tickets;
     selectTicket(t);
   }
 

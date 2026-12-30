@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:sprig/git/models.dart';
 import 'package:sprig/git/repository.dart';
@@ -309,23 +309,23 @@ void main() {
         // The id in the commit subject is a chip, in the list and in the details.
         expect(find.byType(TicketChip), findsWidgets);
         expect(find.byType(TicketsView, skipOffstage: false), findsOneWidget);
-        expect(c.showTickets, isFalse);
+        expect(c.mode, RepoMode.git);
 
         // The toolbar button shows the tickets.
         await tester.tap(find.text('Tickets'));
         await settle();
-        expect(c.showTickets, isTrue);
+        expect(c.mode, RepoMode.tickets);
         expect(find.text('Add tickets'), findsWidgets);
         expect(find.text('Fix the blame view'), findsWidgets);
         // Local tickets have no sprints, so there is no sprint filter.
         expect(find.text('All sprints'), findsNothing);
 
         // Clicking a chip in the log opens that ticket, with its description and the commits that mention it.
-        c.setShowTickets(false);
+        c.setMode(RepoMode.git);
         await settle();
         await tester.tap(find.byType(TicketChip).first);
         await waitFor(() => find.text('T-1: start on the blame view').evaluate().isNotEmpty);
-        expect(c.showTickets, isTrue);
+        expect(c.mode, RepoMode.tickets);
         expect(c.selectedTicket?.id, 'T-1');
         expect(find.text('Steps'), findsOneWidget);
         expect(find.text('T-1: start on the blame view'), findsOneWidget);
