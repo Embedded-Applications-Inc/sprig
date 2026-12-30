@@ -10,7 +10,7 @@ import '../notes/markdown_blocks.dart';
 import '../notes/notes_file.dart';
 import '../repo_controller.dart';
 import 'dialogs.dart';
-import 'markdown_lite.dart';
+import 'markdown_view.dart';
 import 'theme.dart';
 
 /// The piece of the notes being edited: the text from [start] to [end], or with [isNew] one to insert at [start],
@@ -305,8 +305,8 @@ class _NotesDialogState extends State<NotesDialog> {
     borderRadius: BorderRadius.circular(6),
     onTap: () => _on(b, (b) => _open(_Edit.of(b))),
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
-      child: MarkdownLite(b.source, onCheck: () => _on(b, (b) => _change(toggleCheck(_text, b)))),
+      padding: EdgeInsets.fromLTRB(6 + b.indent * 7, 2, 6, 3),
+      child: MarkdownText(b.alone, onCheck: () => _on(b, (b) => _change(toggleCheck(_text, b)))),
     ),
   );
 

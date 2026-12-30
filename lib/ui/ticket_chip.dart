@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../repo_controller.dart';
 import '../tickets/models.dart';
+import 'markdown_view.dart';
 
 /// The color and icon a ticket status is drawn with.
 ({Color color, IconData icon}) ticketStatusStyle(TicketStatus s) => switch (s) {
@@ -54,21 +55,30 @@ class TicketChip extends StatelessWidget {
   }
 }
 
+/// A chip that opens the ticket with [id], as it is written in a text; null when there is no such ticket.
+Widget? _chipOf(RepoController c, String id) {
+  final t = c.ticketsById[c.ticketStore.normalizeId(id)];
+  return t == null ? null : TicketChip(ticket: t, label: id, onTap: () => c.openTicket(t.id));
+}
+
+/// The Markdown [text] of a ticket or comment, with the id of each known ticket drawn as a [TicketChip].
+Widget ticketMarkdown(RepoController c, String text) => MarkdownText(
+  text,
+  // Laid out again when one of its chips would look different.
+  key: ValueKey([for (final t in c.ticketsIn(text)) '${t.id} ${t.status} ${t.assignee} ${t.title}'].join('\n')),
+  chips: (pattern: c.ticketStore.idPattern, chip: (id) => _chipOf(c, id)),
+);
+
 /// [text] with the id of each known ticket drawn as a [TicketChip] that opens it.
 InlineSpan ticketSpans(RepoController c, String text) {
   if (c.tickets.isEmpty) return TextSpan(text: text);
   final spans = <InlineSpan>[];
   var at = 0;
   for (final m in c.ticketStore.idPattern.allMatches(text)) {
-    final t = c.ticketsById[c.ticketStore.normalizeId(m[0]!)];
-    if (t == null) continue;
+    final chip = _chipOf(c, m[0]!);
+    if (chip == null) continue;
     if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
-    spans.add(
-      WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: TicketChip(ticket: t, label: m[0], onTap: () => c.openTicket(t.id)),
-      ),
-    );
+    spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: chip));
     at = m.end;
   }
   if (spans.isEmpty) return TextSpan(text: text);

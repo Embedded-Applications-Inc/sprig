@@ -1,16 +1,17 @@
-/// The Markdown Sprig understands, line by line. The renderer and the notes editor share these, so that what is drawn
-/// as one piece is also edited as one piece.
-final headingLine = RegExp(r'^(#{1,6})\s+(.*)$');
+final _headingLine = RegExp(r'^(#{1,6})\s+(.*)$');
 
 /// Groups: indent, bullet or number, check mark (if there is a check box), text.
 final itemLine = RegExp(r'^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$');
-final quoteLine = RegExp(r'^>\s?(.*)$');
+final _quoteLine = RegExp(r'^>\s?(.*)$');
 
-bool isFence(String line) => line.trimLeft().startsWith('```');
+/// A link's address on a line of its own, as in `[1]: https://…`.
+final _linkDefinition = RegExp(r'^ {0,3}\[[^\]]+\]:\s*\S');
+
+bool _isFence(String line) => line.trimLeft().startsWith('```');
 
 /// Whether [line] carries on the list item above it: indented text that starts nothing of its own.
-bool continuesItem(String line) =>
-    line.trim().isNotEmpty && line.startsWith(RegExp(r'\s')) && !isFence(line) && !itemLine.hasMatch(line);
+bool _continuesItem(String line) =>
+    line.trim().isNotEmpty && line.startsWith(RegExp(r'\s')) && !_isFence(line) && !itemLine.hasMatch(line);
 
 /// A piece of a Markdown text that is shown and edited on its own: a heading, a list item, a quote, a code block or a
 /// paragraph. The blank lines between pieces belong to none.
@@ -22,6 +23,17 @@ class MarkdownBlock {
 
   /// The list item's marker, or null for anything else.
   Match? get item => itemLine.firstMatch(source.split('\n').first);
+
+  /// How many spaces a nested list item is indented by.
+  int get indent => item?[1]!.replaceAll('\t', '  ').length ?? 0;
+
+  /// The Markdown that shows this piece by itself. A nested item goes without its [indent], as it would be code without
+  /// the item it is in. A link definition is made code, as it would show nothing.
+  String get alone {
+    if (_linkDefinition.hasMatch(source)) return '```\n$source\n```';
+    final space = item?[1] ?? '';
+    return source.split('\n').map((l) => l.startsWith(space) ? l.substring(space.length) : l).join('\n');
+  }
 }
 
 /// The pieces of [text], whose line breaks are `\n`.
@@ -50,14 +62,14 @@ int _blockLength(List<String> lines, int i) {
   }
 
   final first = lines[i];
-  if (isFence(first)) {
-    final close = lines.indexWhere(isFence, i + 1);
+  if (_isFence(first)) {
+    final close = lines.indexWhere(_isFence, i + 1);
     return (close < 0 ? lines.length : close + 1) - i;
   }
-  if (headingLine.hasMatch(first)) return 1;
-  if (itemLine.hasMatch(first)) return upTo(continuesItem);
-  if (quoteLine.hasMatch(first)) return upTo(quoteLine.hasMatch);
-  return upTo((l) => l.trim().isNotEmpty && !isFence(l) && !headingLine.hasMatch(l) && !itemLine.hasMatch(l) && !quoteLine.hasMatch(l));
+  if (_headingLine.hasMatch(first)) return 1;
+  if (itemLine.hasMatch(first)) return upTo(_continuesItem);
+  if (_quoteLine.hasMatch(first)) return upTo(_quoteLine.hasMatch);
+  return upTo((l) => l.trim().isNotEmpty && !_isFence(l) && !_headingLine.hasMatch(l) && !itemLine.hasMatch(l) && !_quoteLine.hasMatch(l));
 }
 
 /// Whether [source] has nothing worth keeping: it is blank, or a list marker without text.
