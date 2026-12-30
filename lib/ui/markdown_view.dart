@@ -6,7 +6,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
 import '../files/markdown_file.dart';
-import 'actions.dart';
+import 'launch.dart';
 import 'theme.dart';
 
 /// A whole Markdown file on a page of its own.
@@ -79,7 +79,7 @@ class MarkdownText extends StatelessWidget {
       } else if (onLink != null) {
         onLink!(link);
       } else if (isWebLink(link)) {
-        RepoActions.launch(link);
+        launch(link);
       }
     },
   );

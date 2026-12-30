@@ -8,7 +8,7 @@ import '../tickets/github.dart';
 import '../tickets/jira.dart';
 import '../tickets/local_store.dart';
 import '../tickets/store.dart';
-import 'actions.dart';
+import 'launch.dart';
 import 'menus.dart';
 import 'theme.dart';
 
@@ -354,7 +354,7 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
                 style: secrets != null && !secrets.protected ? note.copyWith(color: scheme.error) : note,
               ),
             ),
-            TextButton(onPressed: () => RepoActions.launch(_gitHubTokensPage), child: const Text('Create a token…')),
+            TextButton(onPressed: () => launch(_gitHubTokensPage), child: const Text('Create a token…')),
           ],
         ),
       ],
@@ -500,7 +500,7 @@ class _TrackerSettingsState extends State<_TrackerSettings> {
                         style: secrets != null && !secrets.protected ? note.copyWith(color: scheme.error) : note,
                       ),
                     ),
-                    TextButton(onPressed: () => RepoActions.launch(_tokensPage), child: const Text('Create a token…')),
+                    TextButton(onPressed: () => launch(_tokensPage), child: const Text('Create a token…')),
                   ],
                 ),
                 const SizedBox(height: 4),

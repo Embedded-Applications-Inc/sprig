@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 
 import 'blame_view.dart';
 import 'dialogs.dart';
+import 'launch.dart';
 import 'reflog_dialog.dart';
 import 'remotes_dialog.dart';
 import 'tag_notes_dialog.dart';
@@ -203,17 +204,6 @@ class RepoActions {
   }
 
   // ------------------------------------------------------------ files at revisions
-
-  /// Opens a file with the system's default application.
-  static Future<void> launch(String path) async {
-    if (Platform.isWindows) {
-      await Process.start('explorer', [path], mode: ProcessStartMode.detached);
-    } else if (Platform.isMacOS) {
-      await Process.start('open', [path], mode: ProcessStartMode.detached);
-    } else {
-      await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
-    }
-  }
 
   /// Writes [path] as it was at [rev] to a temp file and opens it.
   Future<void> openRevision(String rev, String path) async {

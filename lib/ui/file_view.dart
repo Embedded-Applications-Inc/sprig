@@ -9,6 +9,7 @@ import '../files/markdown_file.dart';
 import '../repo_controller.dart';
 import 'actions.dart';
 import 'diff_view.dart';
+import 'launch.dart';
 import 'markdown_view.dart';
 import 'menus.dart';
 import 'theme.dart';
@@ -115,7 +116,7 @@ class FileView extends StatelessWidget {
     if (path != null && _browser.tree.paths.contains(path)) {
       _browser.reveal(path);
     } else if (isWebLink(link)) {
-      RepoActions.launch(link);
+      launch(link);
     } else {
       c.onMessage?.call('No such file here: ${path ?? link}', isError: true);
     }
