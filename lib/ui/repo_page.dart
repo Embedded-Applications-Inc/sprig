@@ -40,10 +40,9 @@ class SearchIntent extends Intent {
   const SearchIntent();
 }
 
-/// Switches between the log and the tickets.
-class ShowTicketsIntent extends Intent {
-  final bool show;
-  const ShowTicketsIntent(this.show);
+class ShowModeIntent extends Intent {
+  final RepoMode mode;
+  const ShowModeIntent(this.mode);
 }
 
 class NotesIntent extends Intent {
@@ -89,17 +88,17 @@ class _RepoPageState extends State<RepoPage> {
       listenable: c,
       builder: (context, _) {
         final actions = RepoActions(context, c);
-        final full = c.diffFull && !c.showTickets;
+        final full = c.diffFull && c.mode == RepoMode.git;
         return Shortcuts(
           shortcuts: {
             const SingleActivator(LogicalKeyboardKey.f5): const RefreshIntent(),
             const SingleActivator(LogicalKeyboardKey.keyR, control: true): const RefreshIntent(),
             const SingleActivator(LogicalKeyboardKey.keyF, control: true): const SearchIntent(),
-            const SingleActivator(LogicalKeyboardKey.digit1, control: true): const ShowTicketsIntent(false),
-            const SingleActivator(LogicalKeyboardKey.digit2, control: true): const ShowTicketsIntent(true),
+            const SingleActivator(LogicalKeyboardKey.digit1, control: true): const ShowModeIntent(RepoMode.git),
+            const SingleActivator(LogicalKeyboardKey.digit2, control: true): const ShowModeIntent(RepoMode.tickets),
             const SingleActivator(LogicalKeyboardKey.digit3, control: true): const NotesIntent(),
             // Without their buttons on screen these would act unseen.
-            if (!c.showTickets) ...{
+            if (c.mode == RepoMode.git) ...{
               const SingleActivator(LogicalKeyboardKey.keyK, control: true): const CommitIntent(),
               const SingleActivator(LogicalKeyboardKey.keyK, control: true, shift: true): const PushIntent(),
               const SingleActivator(LogicalKeyboardKey.keyT, control: true): const PullIntent(),
@@ -109,7 +108,7 @@ class _RepoPageState extends State<RepoPage> {
           child: Actions(
             actions: {
               RefreshIntent: CallbackAction<RefreshIntent>(onInvoke: (_) => _refresh()),
-              ShowTicketsIntent: CallbackAction<ShowTicketsIntent>(onInvoke: (i) => _show(tickets: i.show)),
+              ShowModeIntent: CallbackAction<ShowModeIntent>(onInvoke: (i) => _show(i.mode)),
               NotesIntent: CallbackAction<NotesIntent>(onInvoke: (_) => NotesDialog.show(context, c)),
               SearchIntent: CallbackAction<SearchIntent>(onInvoke: (_) => _focusSearch()),
               CommitIntent: CallbackAction<CommitIntent>(onInvoke: (_) => actions.commit()),
@@ -134,9 +133,10 @@ class _RepoPageState extends State<RepoPage> {
                             initial: 0.17,
                             minFirst: 160,
                             minSecond: 500,
-                            // Both modes stay built, so the log keeps its scroll position and pane sizes while the tickets are shown.
+                            // One child per [RepoMode], in its order.
+                            // All of them stay built, so the log keeps its scroll position and pane sizes while the tickets are shown.
                             first: IndexedStack(
-                              index: c.showTickets ? 1 : 0,
+                              index: c.mode.index,
                               sizing: StackFit.expand,
                               children: [
                                 Sidebar(c: c, maxRows: widget.sidebarMaxRows),
@@ -144,7 +144,7 @@ class _RepoPageState extends State<RepoPage> {
                               ],
                             ),
                             second: IndexedStack(
-                              index: c.showTickets ? 1 : 0,
+                              index: c.mode.index,
                               children: [
                                 SplitPane(
                                   axis: Axis.vertical,
@@ -196,47 +196,55 @@ class _RepoPageState extends State<RepoPage> {
 
   void _focusSearch() {
     c.setDiffFull(false);
-    (c.showTickets ? _ticketSearchFocus : _searchFocus).requestFocus();
+    final focus = switch (c.mode) {
+      RepoMode.git => _searchFocus,
+      RepoMode.tickets => _ticketSearchFocus,
+    };
+    focus.requestFocus();
   }
 
-  void _show({required bool tickets}) {
-    if (tickets != c.showTickets) c.setShowTickets(tickets);
+  void _show(RepoMode mode) {
+    if (mode != c.mode) c.setMode(mode);
   }
 
-  Future<void> _refresh() => c.showTickets ? c.refreshTickets() : c.refresh();
+  Future<void> _refresh() => switch (c.mode) {
+    RepoMode.git => c.refresh(),
+    RepoMode.tickets => c.refreshTickets(),
+  };
 
   /// Git | Tickets. The mode that isn't shown has a badge when something waits there.
   Widget _modeSwitch({required bool compact}) {
-    ButtonSegment<bool> segment(bool tickets, IconData icon, String label, String tip, int count) => ButtonSegment(
-      value: tickets,
+    ButtonSegment<RepoMode> segment(RepoMode mode, IconData icon, String label, String tip, int count) => ButtonSegment(
+      value: mode,
       tooltip: tip,
       icon: Badge(isLabelVisible: count > 0, label: Text('$count'), child: Icon(icon, size: 18)),
       label: compact ? null : Text(label),
     );
-    return SegmentedButton<bool>(
+    return SegmentedButton<RepoMode>(
       showSelectedIcon: false,
       style: const ButtonStyle(visualDensity: VisualDensity(horizontal: -2, vertical: -2)),
       segments: [
-        segment(false, Icons.account_tree_outlined, 'Git', 'Log, branches and changes (Ctrl+1)', c.showTickets ? c.workingChanges.length : 0),
-        segment(true, Icons.task_alt, 'Tickets', 'This repository\'s tickets (Ctrl+2)', c.openTicketCount),
+        segment(RepoMode.git, Icons.account_tree_outlined, 'Git', 'Log, branches and changes (Ctrl+1)', c.mode == RepoMode.git ? 0 : c.workingChanges.length),
+        segment(RepoMode.tickets, Icons.task_alt, 'Tickets', 'This repository\'s tickets (Ctrl+2)', c.openTicketCount),
       ],
-      selected: {c.showTickets},
-      onSelectionChanged: (s) => _show(tickets: s.first),
+      selected: {c.mode},
+      onSelectionChanged: (s) => _show(s.first),
     );
   }
 
   Widget _toolbar(BuildContext context, RepoActions actions) {
     final scheme = Theme.of(context).colorScheme;
+    final tickets = c.mode == RepoMode.tickets;
     final b = c.currentBranchRef;
     final busy = c.busy != null;
     // Narrow windows drop the button labels so the toolbar never overflows. Git mode has far more buttons, but
     // the switch looks the same in both modes so that it stays put when clicked.
     final winW = MediaQuery.sizeOf(context).width;
     final compactSwitch = winW < 1000;
-    final compact = c.showTickets ? compactSwitch : winW < 1440;
-    final branchWidth = c.showTickets ? (winW - 740).clamp(100.0, 320.0) : (winW - (compact ? 940 : 1410)).clamp(compact ? 60.0 : 100.0, compact ? 200.0 : 320.0);
+    final compact = tickets ? compactSwitch : winW < 1440;
+    final branchWidth = tickets ? (winW - 740).clamp(100.0, 320.0) : (winW - (compact ? 940 : 1410)).clamp(compact ? 60.0 : 100.0, compact ? 200.0 : 320.0);
     final branch = c.state.currentBranch ?? 'detached @ ${c.state.headHash.isEmpty ? '—' : c.state.headHash.substring(0, 7)}';
-    final refreshing = c.loading || (c.showTickets && c.ticketsLoading);
+    final refreshing = c.loading || (tickets && c.ticketsLoading);
     // [menu] holds the button's less common variants, shown on right-click.
     Widget tool(IconData icon, String label, String tip, VoidCallback? onTap, {int? badge, List<MenuAction>? menu}) => Tooltip(
       message: tip,
@@ -295,7 +303,7 @@ class _RepoPageState extends State<RepoPage> {
           ),
           const SizedBox(width: 8),
           const VerticalDivider(indent: 12, endIndent: 12),
-          if (c.showTickets)
+          if (tickets)
             tool(Icons.add, 'New ticket', 'Write a new ticket', actions.newTicket)
           else ...[
             tool(Icons.sync, 'Fetch', 'Fetch all remotes (Ctrl+Shift+T)', actions.fetch),
@@ -332,7 +340,7 @@ class _RepoPageState extends State<RepoPage> {
               badge: c.unreleased,
             ),
           ],
-          if (c.showTickets)
+          if (tickets)
             Expanded(
               child: Align(
                 alignment: Alignment.centerRight,
@@ -476,7 +484,7 @@ class _RepoPageState extends State<RepoPage> {
             ] else
               Text(c.repo.path, style: style),
             const Spacer(),
-            if (c.showTickets)
+            if (c.mode == RepoMode.tickets)
               Text('${c.shownTickets.length} of ${c.tickets.length} tickets shown', style: style)
             else ...[
               Text('$shown commits${c.hasMore ? '+' : ''}', style: style),

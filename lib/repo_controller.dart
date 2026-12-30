@@ -25,6 +25,9 @@ const workTreeId = '__worktree__';
 
 enum LogScope { current, all, chosen }
 
+/// What a repository's page shows: its log, or its tickets.
+enum RepoMode { git, tickets }
+
 enum SearchField {
   message('Message'),
   author('Author'),
@@ -82,8 +85,7 @@ class RepoController extends ChangeNotifier {
   /// Ids that more than one local ticket has, which a merge of two branches can leave behind.
   Set<String> duplicateTicketIds = {};
 
-  /// True while the main area shows the tickets instead of the log.
-  bool showTickets = false;
+  RepoMode mode = RepoMode.git;
 
   /// What the Tickets view lists. Read it through [TicketFilter.validFor]: its sprint may be gone.
   TicketFilter ticketFilter = const TicketFilter();
@@ -661,7 +663,7 @@ class RepoController extends ChangeNotifier {
     }
     if (filter.isNotEmpty) filter = '';
     dateFrom = dateTo = null;
-    showTickets = false;
+    mode = RepoMode.git;
     select(hash);
     reveal.value = null;
     reveal.value = hash;
@@ -792,7 +794,7 @@ class RepoController extends ChangeNotifier {
       ticketsError = null;
       ticketsNeedSettings = false;
       final selected = selectedTicket;
-      if (selected != null && showTickets) unawaited(_fetchDetails(selected));
+      if (selected != null && mode == RepoMode.tickets) unawaited(_fetchDetails(selected));
     } on TicketStoreException catch (e) {
       if (token != _ticketsToken) return;
       ticketsError = e.message;
@@ -861,10 +863,10 @@ class RepoController extends ChangeNotifier {
     }
   }
 
-  void setShowTickets(bool v) {
-    showTickets = v;
+  void setMode(RepoMode m) {
+    mode = m;
     _notify();
-    if (!v || ticketStore.isLocal) return;
+    if (m != RepoMode.tickets || ticketStore.isLocal) return;
     final selected = selectedTicket;
     if (!ticketsLoading && (_ticketsLoadedAt == null || DateTime.now().difference(_ticketsLoadedAt!) > const Duration(minutes: 1))) {
       unawaited(reloadTickets());
@@ -883,7 +885,7 @@ class RepoController extends ChangeNotifier {
   void openTicket(String id) {
     final t = ticketsById[id];
     if (t == null) return;
-    showTickets = true;
+    mode = RepoMode.tickets;
     selectTicket(t);
   }
 

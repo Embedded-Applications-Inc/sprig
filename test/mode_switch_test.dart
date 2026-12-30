@@ -106,7 +106,7 @@ void main() {
 
       await tester.tap(find.text('Tickets'));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(c.showTickets, isTrue);
+      expect(c.mode, RepoMode.tickets);
       for (final s in ['Fetch', 'Pull', 'Push', 'Commit', 'Stash', 'Branch']) {
         expect(find.text(s), findsNothing, reason: s);
       }
@@ -118,13 +118,13 @@ void main() {
 
       await tester.tap(find.text('Git'));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(c.showTickets, isFalse);
+      expect(c.mode, RepoMode.git);
       expect(find.text('Fetch'), findsOneWidget);
       expect(find.byType(Sidebar), findsOneWidget);
     });
 
     testWidgets('the left panel filters the list', (tester) async {
-      c.showTickets = true;
+      c.mode = RepoMode.tickets;
       await pump(tester);
       await tester.tap(find.text('Mine'));
       await tester.pump(const Duration(milliseconds: 500));
@@ -144,7 +144,7 @@ void main() {
     testWidgets('shortcuts follow the mode', (tester) async {
       await pump(tester);
       await ctrl(tester, LogicalKeyboardKey.digit2);
-      expect(c.showTickets, isTrue);
+      expect(c.mode, RepoMode.tickets);
 
       // Ctrl+K has no button here, so it does nothing.
       await ctrl(tester, LogicalKeyboardKey.keyK);
@@ -159,7 +159,7 @@ void main() {
 
       // The search box goes away with its mode; the shortcuts must keep working, and the text must stay.
       await ctrl(tester, LogicalKeyboardKey.digit1);
-      expect(c.showTickets, isFalse);
+      expect(c.mode, RepoMode.git);
       await ctrl(tester, LogicalKeyboardKey.keyF);
       expect(tester.widget<TextField>(find.byKey(const ValueKey('log search'))).focusNode!.hasFocus, isTrue);
       await ctrl(tester, LogicalKeyboardKey.digit2);
@@ -188,13 +188,17 @@ void main() {
         GitRef(kind: RefKind.localBranch, name: branch, fullName: 'refs/heads/$branch', target: 'abc', isCurrent: true, ahead: 12, behind: 3),
       ];
       c.scope = LogScope.current; // its button is labelled with the branch name
-      for (final tickets in [false, true]) {
-        c.showTickets = tickets;
+      for (final mode in RepoMode.values) {
+        c.mode = mode;
         for (var w = 900.0; w <= 1700; w += 50) {
           await pump(tester, width: w);
-          expect(tester.takeException(), isNull, reason: '${tickets ? 'Tickets' : 'Git'} at $w');
-          final search = tester.getSize(find.byKey(ValueKey(tickets ? 'ticket search' : 'log search'))).width;
-          if (w >= 1000) expect(search, greaterThan(100), reason: '${tickets ? 'Tickets' : 'Git'} at $w');
+          expect(tester.takeException(), isNull, reason: '${mode.name} at $w');
+          final box = switch (mode) {
+            RepoMode.git => 'log search',
+            RepoMode.tickets => 'ticket search',
+          };
+          final search = tester.getSize(find.byKey(ValueKey(box))).width;
+          if (w >= 1000) expect(search, greaterThan(100), reason: '${mode.name} at $w');
           expect(find.text('Tickets'), w < 1000 ? findsNothing : findsOneWidget);
         }
       }
