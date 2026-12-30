@@ -905,7 +905,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ? null
             : (d) => showActionMenu(context, d.globalPosition, [
                 // git reports the root with forward slashes; normalize for Explorer.
-                MenuAction('Open repository folder', icon: Icons.folder_open, onTap: () => launch(p.normalize(_tabs[i].repo.path))),
+                MenuAction('Open repository folder', icon: Icons.folder_open, onTap: () => launch(_tabs[i].repo.path)),
                 ..._tabCollectionMenu(_tabs[i], d.globalPosition),
                 const MenuAction.divider(),
                 ..._recentMenu(),
