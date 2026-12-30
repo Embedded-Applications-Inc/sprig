@@ -94,12 +94,16 @@ class DiffView extends StatefulWidget {
   /// Gives the colors of the code; null to leave it plain.
   final SyntaxColorer? syntax;
 
+  /// Whether [diff] is all of one file, unchanged. It then has one column of line numbers, and a new [diff] is
+  /// taken as a newer version of that file, so the view stays where it is.
+  final bool singleFile;
+
   /// The part of the width that the left side gets when [sideBySide].
   final double split;
 
   /// Called while the divider is dragged, and with `done` when it is let go or put back in the middle.
   final void Function(double split, {required bool done})? onSplit;
-  const DiffView({super.key, required this.diff, this.syntax, this.sideBySide = false, this.split = 0.5, this.onSplit});
+  const DiffView({super.key, required this.diff, this.syntax, this.sideBySide = false, this.singleFile = false, this.split = 0.5, this.onSplit});
 
   @override
   State<DiffView> createState() => _DiffViewState();
@@ -136,7 +140,7 @@ class _DiffViewState extends State<DiffView> {
     super.didUpdateWidget(old);
     if (old.diff != widget.diff || old.sideBySide != widget.sideBySide) {
       _compute();
-      if (old.diff != widget.diff && _v.hasClients) _v.jumpTo(0);
+      if (old.diff != widget.diff && !widget.singleFile && _v.hasClients) _v.jumpTo(0);
     }
     if (old.syntax != widget.syntax) {
       old.syntax?.removeListener(_colored);
@@ -358,7 +362,7 @@ class _DiffViewState extends State<DiffView> {
       color: bg,
       child: Row(
         children: [
-          _num(l.oldNo, c),
+          if (!widget.singleFile) _num(l.oldNo, c),
           _num(l.newNo, c),
           SizedBox(
             width: 16,

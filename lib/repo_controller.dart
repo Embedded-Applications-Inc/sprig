@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'diff_settings.dart';
+import 'files/file_browser.dart';
 import 'git/credentials.dart';
 import 'git/models.dart';
 import 'git/repository.dart';
@@ -25,8 +26,8 @@ const workTreeId = '__worktree__';
 
 enum LogScope { current, all, chosen }
 
-/// What a repository's page shows: its log, or its tickets.
-enum RepoMode { git, tickets }
+/// What a repository's page shows: its log, its tickets, or its files.
+enum RepoMode { git, tickets, files }
 
 enum SearchField {
   message('Message'),
@@ -86,6 +87,9 @@ class RepoController extends ChangeNotifier {
   Set<String> duplicateTicketIds = {};
 
   RepoMode mode = RepoMode.git;
+
+  /// The files for [RepoMode.files]. They are listed only while they are shown.
+  late final browser = FileBrowser(repo);
 
   /// What the Tickets view lists. Read it through [TicketFilter.validFor]: its sprint may be gone.
   TicketFilter ticketFilter = const TicketFilter();
@@ -273,6 +277,7 @@ class RepoController extends ChangeNotifier {
     _pathSearch?.cancel();
     _diffToken++;
     syntax?.dispose();
+    browser.dispose();
     super.dispose();
   }
 
@@ -300,6 +305,7 @@ class RepoController extends ChangeNotifier {
           follow: followRenames,
         ),
         repo.remotes(),
+        if (mode == RepoMode.files) browser.load(),
       ]);
       state = results[0] as RepoState;
       refs = results[1] as List<GitRef>;
@@ -493,6 +499,7 @@ class RepoController extends ChangeNotifier {
 
   /// Shows only the history of [path] (null clears it), like TortoiseGit's "Show log" on a file.
   void showHistory(String? path, {bool follow = false}) {
+    mode = RepoMode.git;
     pathFilter = path;
     followRenames = follow;
     compareId = null;
@@ -866,6 +873,7 @@ class RepoController extends ChangeNotifier {
   void setMode(RepoMode m) {
     mode = m;
     _notify();
+    if (m == RepoMode.files) unawaited(browser.load());
     if (m != RepoMode.tickets || ticketStore.isLocal) return;
     final selected = selectedTicket;
     if (!ticketsLoading && (_ticketsLoadedAt == null || DateTime.now().difference(_ticketsLoadedAt!) > const Duration(minutes: 1))) {

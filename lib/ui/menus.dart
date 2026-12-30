@@ -234,17 +234,35 @@ List<MenuAction> fileMenu(RepoActions a, RepoController c, FileChange f) {
     ),
     if (!isWT) MenuAction('Save this version as…', icon: Icons.save_alt, onTap: deleted ? null : () => a.saveRevision(thisRev, f.path)),
     MenuAction('Open containing folder', icon: Icons.folder_open, onTap: () => a.openContainingFolder(f.path)),
-    MenuAction(
-      'Copy path',
-      icon: Icons.content_copy,
-      onTap: () {
-        Clipboard.setData(ClipboardData(text: f.path));
-        c.onMessage?.call('Copied path');
-      },
-    ),
+    _copyPath(c, f.path),
     if (isWT && c.selectedId == workTreeId && !c.comparing) ...[
       const MenuAction.divider(),
       MenuAction('Discard changes…', icon: Icons.undo, danger: true, onTap: () => a.discard([f])),
     ],
+  ];
+}
+
+MenuAction _copyPath(RepoController c, String path) => MenuAction(
+  'Copy path',
+  icon: Icons.content_copy,
+  onTap: () {
+    Clipboard.setData(ClipboardData(text: path));
+    c.onMessage?.call('Copied path');
+  },
+);
+
+/// The menu of a file in the Files view, which is always the one on disk.
+List<MenuAction> workingFileMenu(RepoActions a, RepoController c, String path) {
+  final change = c.workingChanges.where((f) => f.path == path).firstOrNull?.kind;
+  final untracked = change == ChangeKind.untracked;
+  final onDisk = change != ChangeKind.deleted;
+  return [
+    MenuAction('Show history of this file', icon: Icons.history, onTap: untracked ? null : () => c.showHistory(path)),
+    MenuAction('Show history (follow renames)', icon: Icons.drive_file_rename_outline, onTap: untracked ? null : () => c.showHistory(path, follow: true)),
+    MenuAction('Blame', icon: Icons.person_search_outlined, onTap: untracked || !onDisk ? null : () => a.blame(null, path)),
+    const MenuAction.divider(),
+    MenuAction('Open file', icon: Icons.open_in_new, onTap: onDisk ? () => a.openWorkingFile(path) : null),
+    MenuAction('Open containing folder', icon: Icons.folder_open, onTap: () => a.openContainingFolder(path)),
+    _copyPath(c, path),
   ];
 }
