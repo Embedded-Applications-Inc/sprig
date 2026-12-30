@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sprig/git/models.dart';
 import 'package:sprig/git/repository.dart';
 import 'package:sprig/repo_controller.dart';
 import 'package:sprig/tickets/filter.dart';
 import 'package:sprig/tickets/models.dart';
+import 'package:sprig/ui/notes_dialog.dart';
 import 'package:sprig/ui/repo_page.dart';
 import 'package:sprig/ui/sidebar.dart';
 import 'package:sprig/ui/theme.dart';
@@ -162,6 +164,21 @@ void main() {
       expect(tester.widget<TextField>(find.byKey(const ValueKey('log search'))).focusNode!.hasFocus, isTrue);
       await ctrl(tester, LogicalKeyboardKey.digit2);
       expect(tester.widget<TextField>(search).controller!.text, 'delta');
+    });
+
+    testWidgets('the notes open in both modes, with the button or Ctrl+3', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await pump(tester);
+      await ctrl(tester, LogicalKeyboardKey.digit3);
+      expect(find.byType(NotesDialog), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(NotesDialog), findsNothing);
+
+      await ctrl(tester, LogicalKeyboardKey.digit2);
+      await tester.tap(find.byIcon(Icons.sticky_note_2_outlined));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(NotesDialog), findsOneWidget);
     });
 
     testWidgets('the toolbar fits at any width, with a long branch name', (tester) async {

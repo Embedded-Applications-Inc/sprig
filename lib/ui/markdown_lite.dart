@@ -2,22 +2,35 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../notes/markdown_blocks.dart';
 import 'theme.dart';
 
 /// Shows the Markdown people write in tickets: headings, lists, check boxes,
 /// quotes, code blocks, `code` and **bold**. Anything else is shown as typed,
-/// and line breaks are kept.
+/// and line breaks are kept. An indented line below a list item is part of it.
 class MarkdownLite extends StatelessWidget {
   final String text;
 
   /// Turns a run of plain text into spans, e.g. to draw ticket ids as chips.
   final InlineSpan Function(String text)? spans;
-  const MarkdownLite(this.text, {super.key, this.spans});
 
-  static final _heading = RegExp(r'^(#{1,6})\s+(.*)$');
-  static final _item = RegExp(r'^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$');
-  static final _quote = RegExp(r'^>\s?(.*)$');
+  /// Called when a check box is clicked, if they can be.
+  final VoidCallback? onCheck;
+  const MarkdownLite(this.text, {super.key, this.spans, this.onCheck});
+
   static final _inline = RegExp(r'`([^`\n]+)`|\*\*([^*\n]+)\*\*');
+
+  Widget _checkBox(ColorScheme scheme, bool done) {
+    final icon = Icon(done ? Icons.check_box : Icons.check_box_outline_blank, size: 16, color: done ? scheme.primary : scheme.outline);
+    if (onCheck == null) return icon;
+    return Semantics(
+      checked: done,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onCheck, child: icon),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -70,10 +83,10 @@ class MarkdownLite extends StatelessWidget {
     final lines = const LineSplitter().convert(text);
     for (var i = 0; i < lines.length; i++) {
       final l = lines[i];
-      if (l.trimLeft().startsWith('```')) {
+      if (isFence(l)) {
         flush();
         final code = <String>[];
-        for (i++; i < lines.length && !lines[i].trimLeft().startsWith('```'); i++) {
+        for (i++; i < lines.length && !isFence(lines[i]); i++) {
           code.add(lines[i]);
         }
         out.add(
@@ -91,7 +104,7 @@ class MarkdownLite extends StatelessWidget {
         flush();
         continue;
       }
-      final h = _heading.firstMatch(l);
+      final h = headingLine.firstMatch(l);
       if (h != null) {
         flush();
         final level = h[1]!.length;
@@ -106,12 +119,16 @@ class MarkdownLite extends StatelessWidget {
         );
         continue;
       }
-      final it = _item.firstMatch(l);
+      final it = itemLine.firstMatch(l);
       if (it != null) {
         flush();
         final check = it[3];
         final done = check != null && check != ' ';
         final bullet = it[2]!;
+        final body = [it[4]!];
+        while (i + 1 < lines.length && continuesItem(lines[i + 1])) {
+          body.add(lines[++i].trim());
+        }
         out.add(
           Padding(
             padding: EdgeInsets.only(left: 2.0 + it[1]!.replaceAll('\t', '  ').length * 7, bottom: 3),
@@ -123,22 +140,18 @@ class MarkdownLite extends StatelessWidget {
                   child: check != null
                       ? Padding(
                           padding: const EdgeInsets.only(top: 1),
-                          child: Icon(
-                            done ? Icons.check_box : Icons.check_box_outline_blank,
-                            size: 16,
-                            color: done ? scheme.primary : scheme.outline,
-                          ),
+                          child: _checkBox(scheme, done),
                         )
                       : Text(RegExp(r'^\d').hasMatch(bullet) ? bullet : '•', style: base.copyWith(color: scheme.outline)),
                 ),
-                Expanded(child: Text.rich(inline(it[4]!), style: base)),
+                Expanded(child: Text.rich(inline(body.join('\n')), style: base)),
               ],
             ),
           ),
         );
         continue;
       }
-      final q = _quote.firstMatch(l);
+      final q = quoteLine.firstMatch(l);
       if (q != null) {
         flush();
         out.add(
