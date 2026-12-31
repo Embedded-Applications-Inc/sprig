@@ -416,6 +416,7 @@ class DiffPane extends StatelessWidget {
                   diff: c.diff,
                   syntax: settings.syntax ? c.syntax : null,
                   sideBySide: settings.sideBySide,
+                  showMarks: c.wholeFile,
                   split: settings.split,
                   onSplit: (v, {required done}) => settings.setSplit(v, save: done),
                 ),
