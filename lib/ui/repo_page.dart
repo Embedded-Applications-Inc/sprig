@@ -347,8 +347,8 @@ class _RepoPageState extends State<RepoPage> {
               Icons.rocket_launch_outlined,
               'Build',
               c.unreleased == null
-                  ? 'Build and deploy a release or an incremental build'
-                  : 'Build and deploy a release or an incremental build (${c.unreleased} commits since the last release)',
+                  ? 'Build and deploy a release or an intermediate build'
+                  : 'Build and deploy a release or an intermediate build (${c.unreleased} commits since the last release)',
               () => showReleaseDialog(context, c),
               badge: c.unreleased,
             ),

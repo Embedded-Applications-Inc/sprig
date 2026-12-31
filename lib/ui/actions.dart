@@ -15,6 +15,7 @@ import 'blame_view.dart';
 import 'dialogs.dart';
 import 'launch.dart';
 import 'reflog_dialog.dart';
+import 'release_dialog.dart';
 import 'remotes_dialog.dart';
 import 'tag_notes_dialog.dart';
 import 'menus.dart';
@@ -39,9 +40,15 @@ class RepoActions {
 
   Future<void> checkoutCommit(Commit commit) async {
     final refs = (c.refsByHash[commit.hash] ?? []).where((r) => r.kind == RefKind.localBranch).toList();
-    if (refs.isNotEmpty) return checkoutRef(refs.first);
+    if (refs.isNotEmpty) {
+      await checkoutRef(refs.first);
+      return;
+    }
     final remote = (c.refsByHash[commit.hash] ?? []).where((r) => r.kind == RefKind.remoteBranch).firstOrNull;
-    if (remote != null) return checkoutRef(remote);
+    if (remote != null) {
+      await checkoutRef(remote);
+      return;
+    }
     if (!await confirm(
       context,
       'Detached HEAD',
@@ -53,31 +60,39 @@ class RepoActions {
     await c.runOp('Checking out', () => c.repo.checkout(commit.hash));
   }
 
-  Future<void> checkoutRef(GitRef r) async {
-    if (r.kind == RefKind.remoteBranch) {
-      await _checkoutRemote(r);
-    } else if (r.kind == RefKind.localBranch) {
-      await c.runOp('Checking out ${r.name}', () => c.repo.checkout(r.name), success: 'Switched to ${r.name}');
-    } else {
-      await c.runOp('Checking out ${r.name}', () => c.repo.checkout(r.name));
+  /// Checks out [r]; false if that failed or was cancelled.
+  Future<bool> checkoutRef(GitRef r) => switch (r.kind) {
+    RefKind.remoteBranch => _checkoutRemote(r),
+    RefKind.localBranch => c.runOp('Checking out ${r.name}', () => c.repo.checkout(r.name), success: 'Switched to ${r.name}'),
+    _ => c.runOp('Checking out ${r.name}', () => c.repo.checkout(r.name)),
+  };
+
+  /// Opens the Build dialog for the branch [r], checking it out first, as a build uses the files on disk.
+  Future<void> buildBranch(GitRef r) async {
+    if (!r.isCurrent && !await checkoutRef(r)) return;
+    if (!context.mounted) return;
+    if (!c.hasRelease) {
+      c.onMessage?.call('${r.name} has no release settings (.release.json)', isError: true);
+      return;
     }
+    await showReleaseDialog(context, c);
   }
 
   /// Checks out a remote branch as its local branch, bringing an existing local
   /// branch up to the remote, and asking first if that would drop local commits.
-  Future<void> _checkoutRemote(GitRef r) async {
+  Future<bool> _checkoutRemote(GitRef r) async {
     final local = GitRepository.localNameFor(r.name);
     final wasCurrent = c.state.currentBranch == local;
     final cmp = await c.repo.compareWithRemote(r.name);
     var reset = false;
     if (cmp != null && cmp.ahead > 0 && cmp.behind > 0) {
-      if (!context.mounted) return;
+      if (!context.mounted) return false;
       final choice = await askDivergedCheckout(context, local, r.name, ahead: cmp.ahead, behind: cmp.behind);
-      if (choice == null) return;
+      if (choice == null) return false;
       reset = choice;
     }
     late RemoteCheckout done;
-    if (!await c.runOp('Checking out ${r.name}', () async => done = await c.repo.checkoutRemote(r.name, resetLocal: reset))) return;
+    if (!await c.runOp('Checking out ${r.name}', () async => done = await c.repo.checkoutRemote(r.name, resetLocal: reset))) return false;
     final ahead = cmp == null || cmp.ahead == 0 ? '' : ' (${cmp.ahead} commit${cmp.ahead == 1 ? '' : 's'} ahead of ${r.name})';
     c.onMessage?.call(switch (done) {
       RemoteCheckout.created => 'Created $local tracking ${r.name}',
@@ -86,6 +101,7 @@ class RepoActions {
       RemoteCheckout.switched =>
         wasCurrent ? '$local is already checked out${ahead.isEmpty ? ' and up to date with ${r.name}' : ahead}' : 'Switched to $local$ahead',
     });
+    return true;
   }
 
   Future<void> createBranch(String at, String label) async {
