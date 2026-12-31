@@ -138,6 +138,7 @@ List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
         MenuAction('Checkout', icon: Icons.login, onTap: isCur ? null : () => a.checkoutRef(r)),
         MenuAction('Merge into ${cur ?? 'HEAD'}', icon: Icons.merge, onTap: isCur ? null : () => a.merge(r.name)),
         MenuAction('Rebase ${cur ?? 'HEAD'} onto ${r.name}', icon: Icons.low_priority, onTap: isCur || cur == null ? null : () => a.rebase(r.name)),
+        if (c.hasRelease) MenuAction(isCur ? 'Build…' : 'Checkout and build…', icon: Icons.rocket_launch_outlined, onTap: () => a.buildBranch(r)),
         const MenuAction.divider(),
         MenuAction('Push', icon: Icons.upload, onTap: isCur ? () => a.push() : null),
         ...forcePushMenu(a, enabled: isCur),
@@ -162,6 +163,7 @@ List<MenuAction> refMenu(RepoActions a, RepoController c, GitRef r) {
         MenuAction('Checkout as local branch', icon: Icons.login, onTap: () => a.checkoutRef(r)),
         MenuAction('Merge into ${cur ?? 'HEAD'}', icon: Icons.merge, onTap: () => a.merge(r.name)),
         MenuAction('Rebase ${cur ?? 'HEAD'} onto ${r.name}', icon: Icons.low_priority, onTap: cur == null ? null : () => a.rebase(r.name)),
+        if (c.hasRelease) MenuAction('Checkout and build…', icon: Icons.rocket_launch_outlined, onTap: () => a.buildBranch(r)),
         MenuAction('Show only this branch in log', icon: Icons.filter_center_focus, onTap: () => c.showOnly({r.fullName})),
         MenuAction(
           'Add to log view',

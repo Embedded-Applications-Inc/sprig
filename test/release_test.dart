@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -13,6 +15,7 @@ import 'package:sprig/release/notes.dart';
 import 'package:sprig/release/runner.dart';
 import 'package:sprig/release/targets.dart';
 import 'package:sprig/release/writers/claude_writer.dart';
+import 'package:sprig/ui/sidebar.dart';
 
 /// The Release view: `.release.json`, notes, version, tag, build, deploy and push.
 void main() {
@@ -312,24 +315,24 @@ void main() {
       expect(lines.map((l) => l.trim()), ['\x1B[32mgreen\x1B[0m', 'colour 1 1'], reason: 'a line of only escapes is left out');
     });
 
-    test('an incremental build counts from the last release and lists what it holds', () async {
+    test('an intermediate build counts from the last release and lists what it holds', () async {
       final d = await released(config: {});
       final r = ReleaseRunner(GitRepository(d.path), (await ReleaseConfig.load(d.path))!);
       File(p.join(d.path, 'a.txt')).writeAsStringSync('changed');
       final f = await r.gather();
-      expect(r.incrementalBase(f), 'v0.1.0');
+      expect(r.intermediateBase(f), 'v0.1.0');
       expect(f.buildNumber, 2);
-      expect(r.incrementalChecks(f).map((c) => c.text), [
+      expect(r.intermediateChecks(f).map((c) => c.text), [
         'Builds ${f.shortHash} on main, 2 commits after v0.1.0.',
         '1 uncommitted change will be in the build: a.txt.',
         'No build command for ${Platform.operatingSystem}, so there is nothing to build.',
       ]);
-      expect(r.incrementalChecks(f).last.level, CheckLevel.error);
+      expect(r.intermediateChecks(f).last.level, CheckLevel.error);
 
       expect(await r.deployName(now: DateTime(2026, 12, 7), version: 'v0.1.0.3'), '${p.basename(d.path)}-v0.1.0.3-2-main-${f.shortHash}-20261207');
 
-      final notes = incrementalNotes('Demo 0.1.0.3', f, base: 'v0.1.0', date: '7 December 2026');
-      expect(notes, startsWith('# Demo 0.1.0.3 (incremental build)\n\nBuilt 7 December 2026 from ${f.shortHash} on main with 1 uncommitted change.'));
+      final notes = intermediateNotes('Demo 0.1.0.3', f, base: 'v0.1.0', date: '7 December 2026');
+      expect(notes, startsWith('# Demo 0.1.0.3 (intermediate build)\n\nBuilt 7 December 2026 from ${f.shortHash} on main with 1 uncommitted change.'));
       expect(notes, contains('## Commits since v0.1.0\n\n- '));
       expect(notes, contains('fix: crash on empty repo'));
       expect(notes, endsWith('## Uncommitted changes\n\n- a.txt\n'));
@@ -352,7 +355,7 @@ void main() {
 
       await git(d.path, ['tag', 'v0.2.0']);
       final tagged = await r.gather();
-      expect(r.incrementalBase(tagged), 'v0.2.0');
+      expect(r.intermediateBase(tagged), 'v0.2.0');
       expect(tagged.buildNumber, 0);
     });
 
@@ -686,7 +689,7 @@ void main() {
       });
     });
 
-    testWidgets('an incremental build is built, numbered and deployed without a tag', (tester) async {
+    testWidgets('an intermediate build is built, numbered and deployed without a tag', (tester) async {
       await tester.runAsync(() async {
         final repo = await released(
           config: {
@@ -713,7 +716,7 @@ void main() {
         await click(tester, find.ancestor(of: rocket, matching: find.byType(TextButton)));
         await waitFor(tester, () => find.text('Before you release').evaluate().isNotEmpty);
 
-        await click(tester, find.text('Incremental build'));
+        await click(tester, find.text('Intermediate build'));
         expect(find.text('Before you build'), findsOneWidget);
         expect(find.textContaining('as v0.1.0.2, without changing the version'), findsOneWidget, reason: 'two commits after v0.1.0');
         expect(find.text('Next: build'), findsOneWidget, reason: 'no version, notes or tag steps');
@@ -743,11 +746,74 @@ void main() {
         expect(out, hasLength(2));
         expect(out.first, matches(RegExp(r'-v0\.1\.0\.3-3-main-[0-9a-f]{7}-\d{8}-win\.zip$')));
         expect(File(p.join(repo.path, 'out', out.first)).readAsStringSync().trim(), 'built');
-        expect(File(p.join(repo.path, 'out', out.last)).readAsStringSync(), contains('0.1.0.3 (incremental build)'));
+        expect(File(p.join(repo.path, 'out', out.last)).readAsStringSync(), contains('0.1.0.3 (intermediate build)'));
         expect(await git(repo.path, ['tag', '-l']), 'v0.1.0', reason: 'nothing tagged');
 
         await click(tester, find.text('Done'));
         await waitFor(tester, () => find.text('Before you build').evaluate().isEmpty);
+        await tester.pumpWidget(const SizedBox());
+        await settle(tester, rounds: 40);
+      });
+    });
+
+    testWidgets("a branch's menu checks it out and opens the Build dialog", (tester) async {
+      await tester.runAsync(() async {
+        final repo = await released(
+          config: {
+            'build': 'echo built',
+            'artifacts': [
+              {'source': 'dist/*.zip'},
+            ],
+          },
+        );
+        await git(repo.path, ['branch', 'topic']);
+        await git(repo.path, ['checkout', '-q', '-b', 'old']);
+        await git(repo.path, ['rm', '-q', '.release.json']);
+        await git(repo.path, ['commit', '-q', '-m', 'no release settings']);
+        await git(repo.path, ['checkout', '-q', 'main']);
+        tester.view.physicalSize = const Size(2400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({
+          'open': [repo.path],
+          'active': 0,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        await tester.pumpWidget(SprigApp(prefs: prefs));
+        await waitFor(tester, () => find.byIcon(Icons.rocket_launch_outlined).evaluate().isNotEmpty);
+        Finder branch(String name) => find.descendant(of: find.byType(Sidebar), matching: find.text(name));
+        Future<void> menu(String name) async {
+          await tester.tap(branch(name), buttons: kSecondaryButton);
+          await settle(tester);
+        }
+
+        // The branch that is checked out builds as it is.
+        await menu('main');
+        expect(find.text('Checkout and build…'), findsNothing);
+        await click(tester, find.text('Build…'));
+        await waitFor(tester, () => find.text('Before you release').evaluate().isNotEmpty);
+        await click(tester, find.byTooltip('Close').last);
+        await waitFor(tester, () => find.text('Before you release').evaluate().isEmpty);
+
+        // Another one is checked out first.
+        await menu('topic');
+        expect(find.text('Build…'), findsNothing);
+        await click(tester, find.text('Checkout and build…'));
+        await waitFor(tester, () => find.text('Before you release').evaluate().isNotEmpty);
+        expect(await git(repo.path, ['branch', '--show-current']), 'topic');
+        await click(tester, find.byTooltip('Close').last);
+        await waitFor(tester, () => find.text('Before you release').evaluate().isEmpty);
+
+        // One without release settings has nothing to build with.
+        await menu('old');
+        await click(tester, find.text('Checkout and build…'));
+        await waitFor(tester, () => find.text('old has no release settings (.release.json)').evaluate().isNotEmpty);
+        expect(find.text('Before you release'), findsNothing);
+        await menu('topic');
+        expect(find.textContaining('uild…'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle(tester);
+
         await tester.pumpWidget(const SizedBox());
         await settle(tester, rounds: 40);
       });
