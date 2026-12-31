@@ -14,6 +14,7 @@ import 'package:sprig/ui/repo_page.dart';
 import 'package:sprig/ui/theme.dart';
 
 final _divider = find.byKey(const ValueKey('diff divider'));
+final _marks = find.byKey(const ValueKey('diff marks'));
 
 void main() {
   group('side by side', () {
@@ -103,6 +104,127 @@ void main() {
       expect(DiffSettings(settings.prefs).sideBySide, isTrue);
     });
   });
+
+  group('marks along the scroll bar', () {
+    /// A file of [length] lines with line 50 changed, and two lines added after line 150.
+    FileDiff file(int length) => FileDiff([
+      for (var i = 1; i <= length; i++) ...[
+        if (i == 50) ...[
+          DiffLine(DiffLineKind.removed, 'old $i', oldNo: i),
+          DiffLine(DiffLineKind.added, 'new $i', newNo: i),
+        ] else
+          DiffLine(DiffLineKind.context, 'line $i', oldNo: i, newNo: i),
+        if (i == 150) ...[const DiffLine(DiffLineKind.added, 'more', newNo: 151), const DiffLine(DiffLineKind.added, 'more', newNo: 152)],
+      ],
+    ]);
+
+    Future<void> show(WidgetTester tester, FileDiff diff, {bool sideBySide = false, bool showMarks = true}) async {
+      tester.view.physicalSize = const Size(1000, 400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            body: DiffView(diff: diff, sideBySide: sideBySide, showMarks: showMarks),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final colors = DiffColors(true, buildTheme(Brightness.dark).colorScheme);
+
+    testWidgets('are where the changes are in the file', (tester) async {
+      await show(tester, file(200)); // 203 rows
+      expect(tester.getRect(_marks), const Rect.fromLTWH(988, 0, 12, 400));
+      double y(int row) => row / 203 * 400;
+      expect(
+        _marks,
+        paints
+          ..rect(rect: Rect.fromLTWH(1, y(49), 5, 3), color: colors.remMark)
+          ..rect(rect: Rect.fromLTWH(6, y(50), 5, 3), color: colors.addMark)
+          ..rect(rect: Rect.fromLTWH(6, y(151), 5, y(2)), color: colors.addMark),
+      );
+      expect(_marks, paintsExactlyCountTimes(#drawRect, 3));
+    });
+
+    testWidgets('show a changed line once, side by side', (tester) async {
+      await show(tester, file(200), sideBySide: true); // 202 rows, as the old and the new line 50 share one
+      double y(int row) => row / 202 * 400;
+      expect(
+        _marks,
+        paints
+          ..rect(rect: Rect.fromLTWH(1, y(49), 5, 3), color: colors.remMark)
+          ..rect(rect: Rect.fromLTWH(6, y(49), 5, 3), color: colors.addMark)
+          ..rect(rect: Rect.fromLTWH(6, y(150), 5, y(2)), color: colors.addMark),
+      );
+      expect(tester.getCenter(_divider).dx, 494, reason: 'the marks have a strip of their own');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a change on the last line stays in view', (tester) async {
+      await show(
+        tester,
+        FileDiff([
+          for (var i = 1; i < 2000; i++) DiffLine(DiffLineKind.context, 'line $i', oldNo: i, newNo: i),
+          const DiffLine(DiffLineKind.added, 'last', newNo: 2000),
+        ]),
+      );
+      expect(_marks, paints..rect(rect: const Rect.fromLTWH(6, 397, 5, 3)));
+    });
+
+    testWidgets('are left out when they are off, or there is nothing to scroll or mark', (tester) async {
+      await show(tester, file(200), showMarks: false);
+      expect(_marks, findsNothing);
+      await show(tester, file(10));
+      expect(_marks, findsNothing);
+      await show(tester, FileDiff([for (var i = 1; i < 100; i++) DiffLine(DiffLineKind.context, 'line $i', oldNo: i, newNo: i)]));
+      expect(_marks, findsNothing);
+    });
+
+    testWidgets('leave the scroll bar working', (tester) async {
+      await show(tester, file(200));
+      final list = tester.widget<ListView>(find.byType(ListView)).controller!;
+      await tester.dragFrom(const Offset(994, 10), const Offset(0, 100), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(list.offset, greaterThan(500));
+
+      list.jumpTo(0);
+      final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(const Offset(994, 300));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 190)));
+      await tester.pumpAndSettle();
+      expect(list.offset, 190);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows)); // Android's can't be dragged with the mouse.
+  });
+
+  for (final sideBySide in [false, true]) {
+    testWidgets('both scroll bars can be dragged when lines are long, ${sideBySide ? 'side by side' : 'unified'}', (tester) async {
+      tester.view.physicalSize = const Size(1000, 400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final diff = FileDiff([for (var i = 1; i <= 200; i++) DiffLine(DiffLineKind.context, 'x' * 400, oldNo: i, newNo: i)]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DiffView(diff: diff, sideBySide: sideBySide),
+          ),
+        ),
+      );
+      final v = tester.widget<ListView>(find.byType(ListView)).controller!;
+      final h = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView)).controller!;
+      for (final (bar, at, by) in [(v, const Offset(994, 10), const Offset(0, 100)), (h, const Offset(20, 394), const Offset(100, 0))]) {
+        // Scrolling makes the bar appear.
+        bar.jumpTo(3);
+        bar.jumpTo(0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.dragFrom(at, by, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(bar.offset, greaterThan(200));
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
 
   group('full view', () {
     late Directory dir;
@@ -209,6 +331,12 @@ void main() {
         expect(vertical().offset, 190);
       }
       expect(tester.takeException(), isNull);
+
+      // The first commit adds every line, so the whole file is marked, and only when it is all shown.
+      expect(_marks, findsNothing);
+      await tester.runAsync(() => tester.tap(find.byTooltip('Show whole file')));
+      await settle(tester);
+      expect(_marks, findsOneWidget);
 
       // Searching the log leaves full view, as the search box is behind it.
       c.setDiffFull(true);
